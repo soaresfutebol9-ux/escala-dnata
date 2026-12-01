@@ -2486,7 +2486,7 @@ document.getElementById('savePersonBtn').addEventListener('click', ()=>{
     state.people.push(np);
     if(importPrefillActive && importPrefillSource){
       // se a matrícula foi corrigida, as folgas do PDF continuam ligadas a essa pessoa
-      importRegAlias[String(importPrefillSource).replace(/\D/g, '')] = np.id;
+      importRegAlias[regKey(importPrefillSource)] = np.id;
     }
   }
   saveState();
@@ -2590,34 +2590,88 @@ function groupItemsIntoRows(items, tolerance){
   return rows;
 }
 
+// Chave de matrícula: só dígitos e sem zeros à esquerda ("0012345" e "12345" são a mesma pessoa).
+function regKey(s){ return String(s == null ? '' : s).replace(/\D/g, '').replace(/^0+(?=\d)/, ''); }
+
+// Acha a linha de cabeçalho com os dias (1,2,3...). Ignora números soltos (totais, nº de linha, página)
+// montando a MELHOR sequência crescente 1,2,3... da esquerda para a direita.
+function dayHeaderOfRow(row){
+  const nums = row.items
+    .filter(it => /^\d{1,2}$/.test(it.text))
+    .map(it => ({ day: parseInt(it.text,10), x: it.x, cx: it.x + (it.w || 0) / 2 }))
+    .sort((a,b)=> a.x - b.x);
+  let best = [];
+  for(let s0 = 0; s0 < nums.length; s0++){
+    if(nums[s0].day !== 1) continue;
+    const chain = [nums[s0]];
+    let expected = 2;
+    for(let k = s0 + 1; k < nums.length; k++){
+      if(nums[k].day === expected){ chain.push(nums[k]); expected++; }
+    }
+    if(chain.length > best.length) best = chain;
+  }
+  return best.length >= 15 ? best : null;
+}
 function findDayHeaderRow(rows){
   let best = null;
   rows.forEach(row=>{
-    const nums = row.items
-      .filter(it => /^\d{1,2}$/.test(it.text))
-      .map(it => ({ day: parseInt(it.text,10), x: it.x, cx: it.x + (it.w || 0) / 2 }))
-      .sort((a,b)=> a.x - b.x);
-    if(nums.length < 15) return;
-    // valida que forma uma sequência crescente 1,2,3... (permite pequenas falhas)
-    let hits = 0;
-    nums.forEach((n,i)=>{ if(n.day === i+1) hits++; });
-    if(hits >= nums.length - 2 && nums[0].day === 1 && (!best || nums.length > best.nums.length)){
-      best = { row, nums };
-    }
+    const nums = dayHeaderOfRow(row);
+    if(nums && (!best || nums.length > best.nums.length)) best = { row, nums };
   });
   return best;
 }
+// Um cabeçalho por página (PDFs de várias páginas repetem o cabeçalho); páginas sem cabeçalho usam o da 1ª.
+function findHeadersByPage(rows){
+  const byPage = {};
+  rows.forEach(row=>{
+    const nums = dayHeaderOfRow(row);
+    if(!nums) return;
+    const cur = byPage[row.page];
+    if(!cur || nums.length > cur.nums.length) byPage[row.page] = { row, nums };
+  });
+  return byPage;
+}
 
-function detectMonthYear(items){
-  let month = null, year = null;
-  for(const it of items){
-    const lower = it.text.toLowerCase();
-    const idx = MONTH_NAMES_PT.findIndex(m => lower === m || lower.startsWith(m.slice(0,4)));
-    if(idx >= 0){ month = idx; break; }
+// Mês/ano: só aceita o NOME do mês inteiro (ou abreviação de 3 letras seguida de /ano), nunca
+// "começa com" (que confundia nomes como Junior, Maior, Jane com junho, maio, janeiro).
+// Procura primeiro acima do cabeçalho da tabela; depois no resto do PDF.
+const MONTH_ALIASES = [
+  ['janeiro','jan'],['fevereiro','fev'],['marco','mar'],['abril','abr'],['maio','mai'],['junho','jun'],
+  ['julho','jul'],['agosto','ago'],['setembro','set'],['outubro','out'],['novembro','nov'],['dezembro','dez']
+];
+function detectMonthYear(items, headerRow){
+  const strip = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();
+  const scan = list => {
+    let month = null, year = null;
+    for(const it of list){
+      const t = strip(it.text);
+      let m = /^([a-z]{3,9})\s*(?:\/|-|de|\.)?\s*(20\d{2})?$/.exec(t);
+      if(m){
+        const idx = MONTH_ALIASES.findIndex(([full, ab]) => m[1] === full || (m[2] && m[1] === ab));
+        if(idx >= 0 && month === null){ month = idx; if(m[2]) year = parseInt(m[2], 10); }
+      }
+      m = /^(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})$/.exec(t);
+      if(m && month === null){ month = parseInt(m[1], 10) - 1; year = parseInt(m[2], 10); }
+      if(year === null){ const y = /^(20\d{2})$/.exec(t); if(y) year = parseInt(y[1], 10); }
+      // frases tipo "Escala de maio de 2026" num texto só
+      if(month === null){
+        const f = /(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s*(?:\/|-|de)?\s*(20\d{2})/.exec(t);
+        if(f){ month = MONTH_ALIASES.findIndex(([full]) => full === f[1]); year = parseInt(f[2], 10); }
+      }
+    }
+    return { month, year };
+  };
+  let r = { month: null, year: null };
+  if(headerRow){
+    const above = items.filter(it => it.page === headerRow.page && it.top < headerRow.top);
+    r = scan(above);
   }
-  const yearItem = items.find(it => /^20\d{2}$/.test(it.text));
-  if(yearItem) year = parseInt(yearItem.text, 10);
-  return { month, year };
+  if(r.month === null || r.year === null){
+    const all = scan(items);
+    if(r.month === null) r.month = all.month;
+    if(r.year === null) r.year = all.year;
+  }
+  return r;
 }
 
 // Código de turno válido: A ou B, com número de 1 a 25 (aceita zero à esquerda: A01 vira A1).
@@ -2649,60 +2703,70 @@ async function parseEscalaPdf(file){
 }
 function parseEscalaItems(items){
   const rows = groupItemsIntoRows(items, 3);
-  const headerInfo = findDayHeaderRow(rows);
-  if(!headerInfo) throw new Error('Não encontrei a linha com os números dos dias (01, 02, 03...) nesse PDF.');
-  const dayCols = headerInfo.nums; // [{day, x}], já ordenado por x
-  const spacing = dayCols.length > 1
-    ? (dayCols[dayCols.length-1].x - dayCols[0].x) / (dayCols[dayCols.length-1].day - dayCols[0].day)
-    : 9;
-  const tolerance = spacing / 2;
-  const totalDaysInPdf = dayCols[dayCols.length-1].day;
+  const headers = findHeadersByPage(rows);
+  const pages = Object.keys(headers);
+  if(!pages.length) throw new Error('Não encontrei a linha com os números dos dias (01, 02, 03...) nesse PDF.');
+  const firstHeader = headers[Math.min(...pages.map(Number))];
+  const totalDaysInPdf = Math.max(...pages.map(pg => headers[pg].nums[headers[pg].nums.length-1].day));
 
-  const { month: detectedMonth, year: detectedYear } = detectMonthYear(items);
+  const { month: detectedMonth, year: detectedYear } = detectMonthYear(items, firstHeader.row);
 
-  const peopleFound = []; // { registration, name, days:[int,...] }
+  const peopleFound = []; // { registration, name, days:[int,...], codes:{} }
   rows.forEach(row=>{
-    if(row.page !== headerInfo.row.page) return;
-    if(row.top <= headerInfo.row.top) return; // só linhas abaixo do cabeçalho
-    // matrícula fica sempre bem à esquerda da tabela — usamos a posição x do
-    // primeiro item numérico de 5 a 7 dígitos entre os itens mais à esquerda da linha.
-    const leftMost = [...row.items].sort((a,b)=>a.x-b.x)[0];
-    const matriculaItem = /^\d{5,7}$/.test(leftMost?.text) ? leftMost : null;
+    const header = headers[row.page] || firstHeader;
+    // páginas sem cabeçalho próprio reutilizam o da 1ª (mesma tabela continuando)
+    if(headers[row.page] ? row.top <= header.row.top : false) return; // só linhas abaixo do cabeçalho
+    const dayCols = header.nums;
+    const spacing = dayCols.length > 1
+      ? (dayCols[dayCols.length-1].cx - dayCols[0].cx) / (dayCols[dayCols.length-1].day - dayCols[0].day)
+      : 9;
+    const tolerance = spacing / 2;
+
+    // matrícula: primeiro item de 5 a 7 dígitos que esteja à esquerda da tabela (não precisa ser o mais à esquerda,
+    // pois pode haver uma coluna de nº de linha antes)
+    const leftItems = [...row.items].filter(it => it.x < dayCols[0].x - spacing).sort((a,b)=>a.x-b.x);
+    const matriculaItem = leftItems.find(it => /^\d{5,7}$/.test(it.text));
     if(!matriculaItem) return;
     const registration = matriculaItem.text;
-    const nameItems = row.items
-      .filter(it => it.x > matriculaItem.x && it.x < dayCols[0].x - spacing*2 && /[A-Za-zÀ-ÿ]/.test(it.text))
+    const nameItems = leftItems
+      .filter(it => it.x > matriculaItem.x && /[A-Za-zÀ-ÿ]/.test(it.text))
+      .filter(it => !(/^(F|FA|[ABab]\d{0,2})$/.test(it.text)))
       .sort((a,b)=>a.x-b.x);
     const name = nameItems.map(it=>it.text).join(' ');
 
-    const fDays = [];
-    row.items.forEach(it=>{
-      if(it.text !== 'F' && it.text !== 'FA') return;
-      let closest = null, closestDist = Infinity;
-      dayCols.forEach(dc=>{
-        const dist = Math.abs(dc.x - it.x);
-        if(dist < closestDist){ closestDist = dist; closest = dc; }
-      });
-      if(closest && closestDist <= tolerance) fDays.push(closest.day);
-    });
-    // códigos de turno (A, A1…A25 = dia · B, B1…B25 = noite) escritos nas células dos dias
-    // A coluna do dia é escolhida pelo CENTRO do texto (códigos de 1, 2 ou 3 caracteres têm larguras diferentes).
-    const codes = {};
-    mergeSplitCodeItems(row.items).forEach(it=>{
-      const t = normalizeShiftCode(it.text);
-      if(!t) return;
+    // Coluna do dia = a de CENTRO mais próximo do CENTRO da célula (F tem 1 caractere e o dia "01" tem 2:
+    // comparar pela borda esquerda deslocava a folga para o dia vizinho).
+    const colOf = it => {
       const cx = it.x + (it.w || 0) / 2;
       let closest = null, closestDist = Infinity;
       dayCols.forEach(dc=>{
         const dist = Math.abs(dc.cx - cx);
         if(dist < closestDist){ closestDist = dist; closest = dc; }
       });
-      if(closest && closestDist <= tolerance && !fDays.includes(closest.day)) codes[closest.day] = t;
+      return (closest && closestDist <= tolerance) ? closest.day : null;
+    };
+
+    const fDays = [];
+    row.items.forEach(it=>{
+      if(it.text !== 'F' && it.text !== 'FA') return;
+      const d = colOf(it);
+      if(d != null) fDays.push(d);
+    });
+    const codes = {};
+    mergeSplitCodeItems(row.items).forEach(it=>{
+      const t = normalizeShiftCode(it.text);
+      if(!t) return;
+      const d = colOf(it);
+      if(d != null && !fDays.includes(d)) codes[d] = t;
     });
     if(fDays.length || Object.keys(codes).length){
-      const existing = peopleFound.find(p=>p.registration===registration);
-      if(existing){ existing.days.push(...fDays); Object.assign(existing.codes, codes); }
-      else peopleFound.push({ registration, name, days: [...new Set(fDays)].sort((a,b)=>a-b), codes });
+      const existing = peopleFound.find(p => regKey(p.registration) === regKey(registration));
+      if(existing){
+        existing.days = [...new Set([...existing.days, ...fDays])].sort((a,b)=>a-b);
+        Object.assign(existing.codes, codes);
+      }else{
+        peopleFound.push({ registration, name, days: [...new Set(fDays)].sort((a,b)=>a-b), codes });
+      }
     }
   });
 
@@ -2833,13 +2897,13 @@ function renderImportReviewBody(result){
   // re-renderizando após cadastrar alguém), preserva o que já estava escolhido.
   const prevMonthSel = document.getElementById('importMonthSelect');
   const prevYearInput = document.getElementById('importYearInput');
-  const currentMonth = prevMonthSel ? parseInt(prevMonthSel.value, 10) : detectedMonth;
-  const currentYear = prevYearInput ? parseInt(prevYearInput.value, 10) : (detectedYear || todayObj.getFullYear());
+  const currentMonth = prevMonthSel ? parseInt(prevMonthSel.value, 10) : (Number.isInteger(detectedMonth) ? detectedMonth : (typeof calMonth === 'number' ? calMonth : todayObj.getMonth()));
+  const currentYear = prevYearInput ? parseInt(prevYearInput.value, 10) : (detectedYear || (typeof calYear === 'number' ? calYear : todayObj.getFullYear()));
 
   // Casa cada matrícula encontrada no PDF com uma pessoa já cadastrada no app.
   const matched = [];
   const unmatchedRegs = [];
-  const normalize = s => (s||'').replace(/\D/g, '');
+  const normalize = regKey;
   peopleFound.forEach(pf=>{
     const person = state.people.find(p => normalize(p.registration) === normalize(pf.registration))
       || state.people.find(p => p.id === importRegAlias[normalize(pf.registration)]);
@@ -2861,7 +2925,7 @@ function renderImportReviewBody(result){
 
   let html = `
     <div style="margin-bottom:14px;">
-      <label style="font-size:12px; color:var(--text-faint); display:block; margin-bottom:4px;">Mês detectado no PDF</label>
+      <label style="font-size:12px; color:var(--text-faint); display:block; margin-bottom:4px;">Mês da escala (confira se está certo)</label>
       <div style="display:flex; gap:8px;">
         <select id="importMonthSelect" style="flex:1; background:var(--surface-2); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:8px;">${monthOptions}</select>
         <input type="number" id="importYearInput" value="${currentYear}" style="width:90px; background:var(--surface-2); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:8px;">
@@ -2907,7 +2971,7 @@ function buildImportReview(result){
   document.getElementById('importReviewModalOverlay').classList.add('active');
   pushOverlay('importReviewModalOverlay');
   // pessoas do PDF que ainda não estão cadastradas: pergunta uma a uma se quer adicionar
-  const norm = x => String(x || '').replace(/\D/g, '');
+  const norm = regKey;
   importAskQueue = (result.peopleFound || []).filter(pf => !state.people.some(p => norm(p.registration) === norm(pf.registration)));
   importAskResume = false;
   if(importAskQueue.length) setTimeout(importAskNext, 350);
