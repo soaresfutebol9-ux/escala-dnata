@@ -5160,7 +5160,7 @@ function genAppendOffsVal(){
 }
 function genAppendMVal(){
   const peak = genAppendPeak();
-  return gen.appendM != null ? Math.max(gen.appendM, peak) : peak + 1; // sugestão: um a mais que o dia mais cheio de hoje
+  return genClamp(gen.appendM != null ? gen.appendM : peak + 1, 1, 8); // livre de 1 a 8; sugestão: um a mais que o dia mais cheio de hoje
 }
 function genBuildAppendConfig(){
   if(!state.unavailDays) state.unavailDays = {};
@@ -5279,7 +5279,7 @@ function genAppendStep1(){
       ${stepper('appendOffs', genAppendOffsVal())}
     </div>
     <div class="gen-rule">
-      <div class="rtext"><div class="rtitle">Máx. pessoas de folga no mesmo dia</div><div class="rhint">Hoje o dia mais cheio tem ${peak}. Mínimo: ${peak}.</div></div>
+      <div class="rtext"><div class="rtitle">Máx. pessoas de folga no mesmo dia</div><div class="rhint">Hoje o dia mais cheio tem ${peak}. Escolha de 1 a 8; dias que já chegaram nesse número não recebem folga nova.</div></div>
       ${stepper('appendM', genAppendMVal())}
     </div>${faHtml}`;
 }
@@ -5582,7 +5582,7 @@ function genGo(step, dir){
       if(key === 'appendOffs'){
         gen.appendOffs = genClamp(genAppendOffsVal() + dlt, 1, 9);
       }else if(key === 'appendM'){
-        gen.appendM = genClamp(genAppendMVal() + dlt, genAppendPeak(), Math.max(genAppendPeak(), state.people.length));
+        gen.appendM = genClamp(genAppendMVal() + dlt, 1, 8);
       }else if(key === 'maxPerDay'){
         const N = Math.max(1, genSelectedPeople().length);
         gen.rules.maxPerDay = genClamp(genCurrentM() + dlt, 1, N);
