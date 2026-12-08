@@ -3509,7 +3509,7 @@ function genSolveOnce(cfg, rng){
       if(cfg.append && cfg.people[i].isNew){
         // novato: 5 dias trabalhados a partir da entrada e folga no 6º (vale para a maioria)
         const s0 = cfg.people[i].startDay || 0;
-        if(d >= s0 && d < s0 + 5) c += 5000;
+        if(d >= s0 && d < s0 + 5) c += 800; // só uma preferência leve: se a escala ficar melhor, ele trabalha até 5 dias
       }
       if(load[d] + 1 > cfg.M) c += 50000;             // passou do limite por dia
       if(cfg.boost && cfg.boost[d] && isRamp[i]){      // dia de maior demanda: o mínimo de disponíveis nas rampas tem prioridade
@@ -3831,9 +3831,40 @@ async function genDiagnoseAppend(cfg, seed){
     fix: anyAlone ? 'Aumente “Máx. pessoas de folga no mesmo dia” (vai até 8), escolha “Sem FA” para o novato ou mude o primeiro dia dele.' : ''
   });
   if(!anyAlone){
-    // cada um cabe sozinho; o problema é o conjunto
-    const extra = await genDiagnoseRun(cfg, null, seed);
-    items.unshift({ title: 'Cabe cada pessoa sozinha, mas não todas juntas', detail: 'Quando os novatos entram juntos, os dias livres não bastam para todos respeitarem o limite por dia e as outras regras ao mesmo tempo.', fix: 'Aumente o máximo de pessoas de folga por dia ou escolha um dia de início diferente.' });
+    // cada um cabe sozinho; o problema é o conjunto. Procura o trecho exato que não comporta todos.
+    const newP = cfg.people.filter(P => P.isNew);
+    const nNew = newP.length;
+    const s0 = Math.min(...newP.map(P => P.startDay || 0));
+    const freeAt = (d, Mx) => Math.max(0, Mx - names(d).length);
+    const badWindow = Mx => {
+      for(let a = s0; a + W <= D - 1; a++){
+        let fr = 0; for(let d = a; d <= a + W; d++) fr += freeAt(d, Mx);
+        if(fr < nNew) return { a, b: a + W, fr };
+      }
+      return null;
+    };
+    const bw = badWindow(M);
+    let okM = null;
+    for(let k = M + 1; k <= 8 && !okM; k++){
+      if(badWindow(k)) continue;
+      const r = await genRun(Object.assign({}, cfg, { M: k }), seed + 11, { want: 1, maxTries: 12, budget: 1500 });
+      if(r.options.length) okM = k;
+    }
+    const noFa = await genRun(Object.assign({}, cfg, { people: cfg.people.map(P => P.isNew ? Object.assign({}, P, { faMode: P.faMode === 'must' ? 'never' : P.faMode }) : P) }), seed + 17, { want: 1, maxTries: 12, budget: 1500 });
+    let detail, fixes = [];
+    if(bw){
+      detail = `Do dia ${bw.a + 1} ao dia ${bw.b + 1} só ${bw.fr === 1 ? 'sobra 1 vaga' : 'sobram ' + bw.fr + ' vagas'} de folga (limite de ${M} por dia, e a escala já está ocupando o resto). Mas ${nNew} novatos precisam folgar dentro desse intervalo, porque ninguém trabalha mais de ${W} dias seguidos.`;
+    }else{
+      const need = newP.reduce((n, P) => n + P.K, 0);
+      let free = 0; for(let d = s0; d < D; d++) free += freeAt(d, M);
+      detail = free < need
+        ? `Os novatos precisam de ${need} folgas no total, mas do dia ${s0 + 1} ao fim do mês só sobram ${free} vagas de folga (limite de ${M} por dia).`
+        : `Existem vagas de folga suficientes, mas elas não se encaixam ao mesmo tempo com a FA, o domingo de folga, os ${W} dias seguidos de trabalho e as restrições de quem não pode folgar junto.`;
+    }
+    if(okM) fixes.push(`Com ${okM} pessoas por dia a escala sai`);
+    if(noFa.options.length) fixes.push('marcando “Sem FA” para os novatos a escala sai');
+    if(!fixes.length) fixes.push('Aumente o máximo por dia, diminua as folgas dos novatos ou mude o dia de início');
+    items.unshift({ title: 'Cada novato cabe sozinho, mas não todos juntos', detail, fix: fixes.join(' · ') + '.' });
   }
   return items;
 }
@@ -4501,6 +4532,11 @@ function genCodeBadge(cfg, i, d){
 }
 function genTableHtml(cfg, sol){
   const { D, dows } = cfg;
+  // dias indisponíveis (viagem, atestado...) aparecem riscados e saem da contagem de "Disponíveis",
+  // igual na tabela da tela principal
+  cfg.people.forEach(P => {
+    if(!P.unav) P.unav = Array.from({ length: D }, (_, d) => isUnavailable(P.id, iso(cfg.year, cfg.month, d + 1)));
+  });
   const faLabel = cfg.people.map((P, i) => genFaLabelDays(sol.offs[i], dows));
   const tNow = new Date();
   const todayIdx = (cfg.year === tNow.getFullYear() && cfg.month === tNow.getMonth()) ? tNow.getDate() - 1 : -1; // coluna do dia de hoje
@@ -4603,7 +4639,6 @@ function genOptionInner(i, noAnim){
       const already = d => cfg.people.reduce((n, Q, q) => n + ((!Q.isNew && sol.offs[q][d - 1]) ? 1 : 0), 0);
       const daysTxt = days.map(d => `${d} (${already(d)} já folgava${already(d) === 1 ? '' : 'm'})`).join(', ');
       const f0 = days.length ? days[0] : null, st0 = (P.startDay || 0) + 1;
-      if(f0 && f0 - st0 !== 5 && st0 + 5 <= cfg.D) notes.push(`1ª folga no ${f0 - st0 + 1}º dia (o padrão é no 6º)`);
       meta += `<div class="gen-opt-meta"><b>${genEsc(P.name)}</b>: folga nos dias ${daysTxt}${notes.length ? ' · ' + notes.join(', ') : ''}</div>`;
     });
   }
