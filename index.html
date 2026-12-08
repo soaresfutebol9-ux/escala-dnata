@@ -904,7 +904,7 @@
   .gen-verdict.alert{ background: rgba(248,113,113,0.10); border: 1px solid rgba(248,113,113,0.45); }
   .gen-verdict .vgrp{ margin-top: 10px; font-size: 13px; line-height: 1.5; }
   .gen-verdict .vdays{ margin: 4px 0 6px; padding-left: 10px; font-size: 12.5px; color: var(--text-dim); }
-  .gen-verdict .vwhy, .gen-verdict .vfix{ font-size: 12.5px; color: var(--text-dim); margin-top: 3px; }
+  .gen-verdict .vwhy, .gen-verdict .vfix{ white-space: pre-line; font-size: 12.5px; color: var(--text-dim); margin-top: 3px; }
   .gen-verdict.warn{ background: rgba(251,191,36,0.10); border: 1px solid rgba(251,191,36,0.35); }
   .gen-verdict .vicon{ font-size: 20px; font-weight: 800; line-height: 1.2; min-width: 22px; text-align: center; animation: genPopIcon 0.45s cubic-bezier(.2,1.4,.4,1); }
   @keyframes genPopIcon{ from{ transform: scale(0); } to{ transform: scale(1); } }
@@ -1090,6 +1090,12 @@
   .shift-bubble.below::after{ bottom:auto; top:-5px; transform:rotate(225deg); }
   .shift-bubble .sb-code{ font-weight:800; font-family:'Space Grotesk',sans-serif; }
   .shift-bubble.a .sb-code{ color:#FBBF24; } .shift-bubble.b .sb-code{ color:#A78BFA; }
+  .shift-bubble.reg{ pointer-events:auto; gap:10px; padding:8px 8px 8px 12px; }
+  .shift-bubble .sb-reg-l{ color:var(--text-dim); font-weight:600; }
+  .shift-bubble .sb-reg{ font-weight:800; font-family:'Space Grotesk',sans-serif; color:var(--text); letter-spacing:.3px; }
+  .shift-bubble .sb-copy{ width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px; border:1px solid var(--border); background:var(--surface-2,#1a2430); color:var(--text); cursor:pointer; padding:0; }
+  .shift-bubble .sb-copy:active{ transform:scale(.92); }
+  .shift-bubble .sb-copy.ok{ color:#34D399; border-color:#34D399; }
   .shift-bubble .sb-time{ font-weight:600; color:var(--text); }
   .gen-code{ cursor:pointer; display:inline-block; min-width:20px; padding:1px 3px; border-radius:5px; font-size:9.5px; font-weight:700; line-height:1.3; }
   .gen-code.a{ background:rgba(251,191,36,.18); color:#FBBF24; }
@@ -3497,8 +3503,15 @@ function genSolveOnce(cfg, rng){
           lv += missing;
         }
       }
-      const wt = (cfg.append || kindOf[i] === 'op') ? 400 : 10;
+      const wt = (cfg.append || kindOf[i] === 'op') ? 400 : 40;
       let c = wt * (2 * lv + 1); // equilibra a carga entre os dias
+      if(!cfg.append){
+        // e também entre dias vizinhos: evita uma metade do mês toda mais vazia que a outra
+        let nb = 0, cn = 0;
+        for(let e = Math.max(0, d - 3); e <= Math.min(D - 1, d + 3); e++){ if(e !== d){ nb += regLoad[e]; cn++; } }
+        c += wt * 0.6 * (nb / cn);
+        if(cfg.floor && load[d] < cfg.floor) c -= 2500 * (cfg.floor - load[d]); // dia abaixo do piso: puxa folga para lá
+      }
       if(cfg.append && cfg.minWork && isRamp[i]){
         // média de gente trabalhando: sempre pelo menos minWork disponíveis nas rampas (ex.: 8 de 12)
         let active = 0;
@@ -3558,7 +3571,7 @@ function genSolveOnce(cfg, rng){
     if(!place(i, 40)) return { fail: true, person: i };
   }
 
-  for(let round = 0; round < 6; round++){
+  for(let round = 0; round < 8; round++){
     let changed = false;
     const idx = order.slice();
     for(let k = idx.length - 1; k > 0; k--){ const j = Math.floor(rng() * (k + 1)); [idx[k], idx[j]] = [idx[j], idx[k]]; }
@@ -3574,7 +3587,10 @@ function genSolveOnce(cfg, rng){
 
   const issues = genValidate(cfg, offs);
   let balance = 0;
-  for(let d = 0; d < D; d++) balance += load[d] * load[d];
+  for(let d = 0; d < D; d++){
+    balance += load[d] * load[d] + 3 * regLoad[d] * regLoad[d];
+    if(cfg.floor && load[d] < cfg.floor) balance += 6000 * (cfg.floor - load[d]);
+  }
   let cleanPen = 0;
   if(nClean){
     for(let d = 0; d < D; d++){
@@ -3630,7 +3646,7 @@ async function genRun(cfg, seed, opt){
   const found = [];
   let bestBad = null, stale = 0;
   const minDiff = cfg.append ? 2 : Math.max(4, Math.round(cfg.people.length * cfg.D * 0.03));
-  const soft = !!cfg.softGroups, cap = soft ? want * 3 : want;
+  const soft = !!cfg.softGroups, cap = soft ? want * 3 : (cfg.append ? want : want * 3);
   for(let k = 0; k < maxTries && found.length < cap; k++){
     const sol = genSolveOnce(cfg, rng);
     if(sol.fail) break;
@@ -3641,10 +3657,11 @@ async function genRun(cfg, seed, opt){
       if(!bestBad || sol.score < bestBad.score) bestBad = sol;
     }
     if(Date.now() - t0 > budget) break;
-    if(found.length && stale >= 12) break; // já não aparece nada novo
+    if(found.length >= want && stale >= 12) break; // já não aparece nada novo
     await genTick();
   }
   found.sort((a, b) => a.score - b.score);
+  if(!soft && found.length > want) found.length = want; // fica com os que distribuem melhor
   if(soft && found.length){
     const minClash = Math.min(...found.map(f => f.clash || 0));
     const best = found.filter(f => (f.clash || 0) === minClash).slice(0, want);
@@ -3904,6 +3921,29 @@ async function genDiagnoseRun(cfg, bad, seed){
     });
   }
   if(rest.length) items.push({ title: 'Outras regras', detail: rest.slice(0, 3).join('; ') + '.', fix: 'Revise os pedidos de folga e as folgas por pessoa.' });
+  // testa, uma de cada vez, mudanças possíveis e diz exatamente quais fazem a escala sair
+  const works = [];
+  const tryFix = async (label, c) => { if(await quick(c)) works.push(label); };
+  const withK = (c, k) => Object.assign({}, c, { rules: Object.assign({}, c.rules, { offs: k }), people: c.people.map(P => Object.assign({}, P, { K: k })) });
+  if(cfg.M < 8) await tryFix(`subir “Máx. pessoas de folga no mesmo dia” para ${cfg.M + 1}`, Object.assign({}, cfg, { M: cfg.M + 1 }));
+  if(cfg.M + 1 < 8) await tryFix(`subir o máximo por dia para ${cfg.M + 2}`, Object.assign({}, cfg, { M: cfg.M + 2 }));
+  const k0 = cfg.rules.offs;
+  if(k0 > MIN_OFF_DAYS_PER_MONTH) await tryFix(`baixar “Folgas por pessoa” para ${k0 - 1}`, withK(cfg, k0 - 1));
+  if(cfg.people.some(P => P.faMode === 'must')) await tryFix('desligar a folga agrupada (FA) de quem precisa dela este mês', Object.assign({}, cfg, { people: cfg.people.map(P => P.faMode === 'must' ? Object.assign({}, P, { faMode: 'never' }) : P) }));
+  if(cfg.groups.length) await tryFix('tirar as restrições de “não folgar junto”', Object.assign({}, cfg, { groups: [] }));
+  if(cfg.people.some(P => P.reqMask.some(Boolean))){
+    await tryFix('tirar os dias pedidos de folga', Object.assign({}, cfg, { people: cfg.people.map(P => {
+      const forced = P.forced.map((v, d) => v && !P.reqMask[d]);
+      return Object.assign({}, P, { forced, reqMask: P.reqMask.map(() => false), forcedCount: forced.filter(Boolean).length, forcedSundays: forced.filter((v, d) => v && cfg.dows[d] === 0).length });
+    }) }));
+  }
+  if(cfg.boost) await tryFix('tirar os dias de maior demanda', Object.assign({}, cfg, { boost: null }));
+  if(works.length){
+    items.push({ title: 'O que mudar para a escala sair', detail: 'Testei uma mudança de cada vez e estas funcionam:', fix: works.map(w => '• ' + w).join('\n') });
+  }else if(cfg.M < 8 && k0 > MIN_OFF_DAYS_PER_MONTH){
+    const both = await quick(Object.assign(withK(cfg, k0 - 1), { M: cfg.M + 1 }));
+    items.push({ title: 'O que mudar para a escala sair', detail: 'Nenhuma mudança sozinha resolveu.', fix: both ? `Combinando: máximo por dia ${cfg.M + 1} e folgas por pessoa ${k0 - 1}, a escala sai.` : 'Combine várias: aumente o máximo por dia, baixe as folgas por pessoa e tire restrições ou pedidos.' });
+  }
   return items.length ? items : [generic];
 }
 
@@ -4163,6 +4203,8 @@ function genBuildConfig(){
     year: gen.year, month: gen.month, D, dows, people: cfgPeople, groups, cleanIdx,
     boost: boost.some(Boolean) ? boost : null, rampIdx, boostMax,
     W: GEN_MAX_WORK, SW: gen.rules.maxSun, M: genCurrentM(),
+    // o limite escolhido é a meta: pode ter dia com 1 a menos, mas nunca muito abaixo disso
+    floor: Math.max(0, Math.min(genCurrentM() - 1, Math.floor(cfgPeople.reduce((n, P) => n + Math.max(P.K, P.forcedCount), 0) / D))),
     rules: { offs: gen.rules.offs }, maxOffs: MAX_OFF_DAYS_PER_MONTH
   };
 }
@@ -4546,7 +4588,12 @@ function genTableHtml(cfg, sol){
   }
   head += `<th class="tot">Fol.</th>`;
   let rows = '';
-  cfg.people.forEach((P, i) => {
+  // mesma ordem da tabela da escala normal: Líder, Operador, Triagem, Limpeza e o restante, por matrícula
+  const rankOf = {};
+  sortPeopleTabela(state.people || []).forEach((p, k) => { rankOf[p.id] = k; });
+  const rowOrder = cfg.people.map((P, i) => i).sort((x, y) => (rankOf[cfg.people[x].id] ?? 1e9) - (rankOf[cfg.people[y].id] ?? 1e9) || x - y);
+  rowOrder.forEach(i => {
+    const P = cfg.people[i];
     const a = sol.offs[i];
     const count = a.filter(Boolean).length;
     let cells = '';
@@ -4560,7 +4607,7 @@ function genTableHtml(cfg, sol){
     }
     const fnPerson = (state.people || []).find(x => x.id === P.id);
     const fnDef = fnPerson ? fnById(genGroupOf(fnPerson)) : null;
-    rows += `<tr class="${P.frozen ? 'frz' : (P.isNew ? 'newp' : '')}"><td class="nm${fnDef ? ' fnbar' : ''}"${fnDef ? ` style="--fn:${fnDef.color}"` : ''} title="${genEsc(P.name)}">${genEsc(P.name)}${P.isNew ? '<span class="gen-newtag">novo</span>' : ''}</td>${cells}<td class="tot ${(!P.frozen && !P.isNew && count < (P.minOffs != null ? P.minOffs : cfg.rules.offs)) ? 'bad' : ''}">${count}</td></tr>`;
+    rows += `<tr class="${P.frozen ? 'frz' : ''}"><td class="nm${fnDef ? ' fnbar' : ''}" data-pid="${genEsc(P.id)}"${fnDef ? ` style="--fn:${fnDef.color}"` : ''} title="${genEsc(P.name)}">${genEsc(P.name)}</td>${cells}<td class="tot ${(!P.frozen && !P.isNew && count < (P.minOffs != null ? P.minOffs : cfg.rules.offs)) ? 'bad' : ''}">${count}</td></tr>`;
   });
   // linha de baixo da tabela: quantas pessoas estão DISPONÍVEIS (trabalhando) em cada dia.
   // Quem ainda não entrou na escala (entra no meio do mês) não conta antes do dia de início.
@@ -4848,8 +4895,60 @@ function showShiftCodeInfo(e){
   b._t = setTimeout(closeShiftBubble, 3500);
   return true;
 }
-// qualquer toque fora de um código fecha o balão
+// toque no nome: mostra a matrícula com botão de copiar
+const COPY_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+const OK_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>';
+async function copyTextSafe(txt){
+  try{ await navigator.clipboard.writeText(txt); return true; }catch(e){}
+  try{
+    const ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok;
+  }catch(e){ return false; }
+}
+function showRegBubble(td){
+  const wrap = td.closest('.gen-table-wrap'), table = td.closest('table');
+  if(!wrap || !table) return;
+  const pid = td.dataset.pid;
+  const same = wrap.querySelector('.shift-bubble.reg[data-pid="' + pid + '"]');
+  closeShiftBubble();
+  if(same) return; // tocar de novo no mesmo nome fecha
+  const person = (state.people || []).find(x => x.id === pid);
+  const reg = person && person.registration ? String(person.registration) : '';
+  const b = document.createElement('div');
+  b.className = 'shift-bubble reg';
+  b.dataset.pid = pid;
+  b.innerHTML = reg
+    ? '<span class="sb-reg-l">Matrícula</span><span class="sb-reg">' + genEsc(reg) + '</span><button class="sb-copy" type="button" title="Copiar matrícula" aria-label="Copiar matrícula">' + COPY_ICON + '</button>'
+    : '<span class="sb-reg-l">Sem matrícula cadastrada</span>';
+  wrap.appendChild(b);
+  const btn = b.querySelector('.sb-copy');
+  if(btn) btn.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    const ok = await copyTextSafe(reg);
+    clearTimeout(b._t);
+    if(ok){ btn.classList.add('ok'); btn.innerHTML = OK_ICON; showToast('Matrícula copiada.'); b._t = setTimeout(closeShiftBubble, 1200); }
+    else { showToast('Não foi possível copiar. Tente novamente.'); b._t = setTimeout(closeShiftBubble, 3000); }
+  });
+  const full = document.getElementById('genFull');
+  const scroller = (full && full.classList.contains('open')) ? document.getElementById('genFullHost') : wrap;
+  const cellTop = table.offsetTop + td.offsetTop;
+  const bw = b.offsetWidth, bh = b.offsetHeight, gap = 7;
+  const minX = scroller.scrollLeft + 6, maxX = scroller.scrollLeft + scroller.clientWidth - 6;
+  let left = Math.max(minX, Math.min(scroller.scrollLeft + 14, maxX - bw));
+  let top = cellTop + td.offsetHeight + gap, below = true;
+  if(top + bh > table.offsetTop + table.offsetHeight + 30){ top = cellTop - bh - gap; below = false; }
+  b.style.left = left + 'px';
+  b.style.top = top + 'px';
+  b.style.setProperty('--ax', '32px');
+  if(below) b.classList.add('below');
+  requestAnimationFrame(() => b.classList.add('show'));
+  b._t = setTimeout(closeShiftBubble, 6000);
+}
+// qualquer toque fora de um código (ou do balão da matrícula) fecha o balão
 document.addEventListener('click', (e) => {
+  if(e.target.closest('.shift-bubble.reg')) return;
+  const nm = e.target.closest('.gen-table td.nm[data-pid]');
+  if(nm){ showRegBubble(nm); return; }
   if(!e.target.closest('td.c') || !e.target.closest('td.c').querySelector('.gen-code')) closeShiftBubble();
 }, true);
 function genCellClick(e){
