@@ -1549,7 +1549,18 @@ function toggleRosterMember(personId, y, m){
   if(!state.monthRosters[key]) state.monthRosters[key] = [];
   const arr = state.monthRosters[key];
   const idx = arr.indexOf(personId);
-  if(idx >= 0) arr.splice(idx,1);
+  if(idx >= 0){
+    arr.splice(idx,1);
+    // saiu da escala do mês: some também a marca de "entrou no meio do mês" (as folgas ficam guardadas)
+    if(state.midMonthJoiners && state.midMonthJoiners[key]){
+      state.midMonthJoiners[key] = state.midMonthJoiners[key].filter(id => id !== personId);
+      if(!state.midMonthJoiners[key].length) delete state.midMonthJoiners[key];
+    }
+    if(state.joinerStartDay && state.joinerStartDay[key]){
+      delete state.joinerStartDay[key][personId];
+      if(!Object.keys(state.joinerStartDay[key]).length) delete state.joinerStartDay[key];
+    }
+  }
   else arr.push(personId);
   saveState();
   renderEscalaList();
@@ -3469,9 +3480,36 @@ function genSolveOnce(cfg, rng){
       // Ao acrescentar alguém, encaixar nos dias mais vazios é regra dominante (peso 40x maior),
       // para não criar dia com muita gente de folga ao lado de dia com pouca.
       // operador: peso alto e olha só o pessoal comum (folga onde há mais gente disponível)
-      const lv = kindOf[i] === 'lead' ? load[d] : regLoad[d];
+      let lv = kindOf[i] === 'lead' ? load[d] : regLoad[d];
+      if(cfg.append && cfg.unavCount && isRamp[i]){
+        // Indisponíveis contam como ausentes. Novato que entra já trabalhando nesses dias suprime a falta
+        // (só o necessário: depois que a falta está coberta, o resto da turma novata fica livre).
+        const need = cfg.unavCount[d];
+        if(need > 0){
+          let covered = 0;
+          for(let k = 0; k < N; k++){
+            const Q = cfg.people[k];
+            if(k === i || !Q.isNew || !isRamp[k] || d < (Q.startDay || 0)) continue;
+            if(offs[k] && !offs[k][d]) covered++;
+          }
+          const missing = Math.max(0, need - covered);
+          lv += missing;
+        }
+      }
       const wt = (cfg.append || kindOf[i] === 'op') ? 400 : 10;
       let c = wt * (2 * lv + 1); // equilibra a carga entre os dias
+      if(cfg.append && cfg.minWork && isRamp[i]){
+        // média de gente trabalhando: sempre pelo menos minWork disponíveis nas rampas (ex.: 8 de 12)
+        let active = 0;
+        for(let k = 0; k < N; k++) if(isRamp[k] && !(cfg.people[k].isNew && d < (cfg.people[k].startDay || 0))) active++;
+        const availAfter = active - rampOff[d] - (cfg.unavCount ? cfg.unavCount[d] : 0) - 1;
+        if(availAfter < cfg.minWork) c += 40000 * (cfg.minWork - availAfter);
+      }
+      if(cfg.append && cfg.people[i].isNew){
+        // novato: 5 dias trabalhados a partir da entrada e folga no 6º (vale para a maioria)
+        const s0 = cfg.people[i].startDay || 0;
+        if(d >= s0 && d < s0 + 5) c += 5000;
+      }
       if(load[d] + 1 > cfg.M) c += 50000;             // passou do limite por dia
       if(cfg.boost && cfg.boost[d] && isRamp[i]){      // dia de maior demanda: o mínimo de disponíveis nas rampas tem prioridade
         c += 600;
@@ -4474,8 +4512,25 @@ function genOptionInner(i, noAnim){
       // quantas pessoas que já estavam na escala folgavam em cada dia escolhido
       const already = d => cfg.people.reduce((n, Q, q) => n + ((!Q.isNew && sol.offs[q][d - 1]) ? 1 : 0), 0);
       const daysTxt = days.map(d => `${d} (${already(d)} já folgava${already(d) === 1 ? '' : 'm'})`).join(', ');
+      const f0 = days.length ? days[0] : null, st0 = (P.startDay || 0) + 1;
+      if(f0 && f0 - st0 !== 5 && st0 + 5 <= cfg.D) notes.push(`1ª folga no ${f0 - st0 + 1}º dia (o padrão é no 6º)`);
       meta += `<div class="gen-opt-meta"><b>${genEsc(P.name)}</b>: folga nos dias ${daysTxt}${notes.length ? ' · ' + notes.join(', ') : ''}</div>`;
     });
+  }
+  if(cfg.append && cfg.unavCount && cfg.unavCount.some(n => n > 0)){
+    const cnt = cfg.rampIdx || [];
+    const bad = [], okDays = [];
+    for(let d = 0; d < cfg.D; d++){
+      const need = cfg.unavCount[d];
+      if(!need) continue;
+      let cov = 0;
+      cfg.people.forEach((Q, k) => { if(Q.isNew && cnt.includes(k) && d >= (Q.startDay || 0) && !sol.offs[k][d]) cov++; });
+      (cov >= need ? okDays : bad).push(d + 1);
+    }
+    const anyNew = cfg.people.some(Q => Q.isNew);
+    if(anyNew){
+      meta += `<div class="gen-opt-meta" style="color:${bad.length ? '#FBBF24' : '#60A5FA'};">Indisponibilidades: ${bad.length ? `sem novato para cobrir os dias ${bad.join(', ')}` : 'todos os dias com indisponível têm novato cobrindo'}</div>`;
+    }
   }
   if(cfg.boost){
     // folgas nas rampas (Porão, Limpeza e Triagem) em cada dia de maior demanda, contra o teto escolhido
@@ -5067,11 +5122,19 @@ function schedEditUndo(){
 function genMonthHasSchedule(year, month){
   return state.people.some(p => offDaysCountInMonth(p.id, year, month) > 0);
 }
+// "Já está na escala" = tem folgas no mês E está incluído na equipe desse mês.
+// Quem sobrou com folgas soltas (simulação cancelada, edição manual que não deu certo) mas
+// não está na escala do mês continua podendo ser acrescentado.
+function genAppendInSchedule(p){
+  if(offDaysCountInMonth(p.id, gen.year, gen.month) === 0) return false;
+  const ros = (state.monthRosters || {})[monthKey(gen.year, gen.month)] || [];
+  return ros.length ? ros.includes(p.id) : true; // mês antigo sem equipe registrada: vale só as folgas
+}
 function genAppendCandidates(){
-  return sortPeople(state.people.filter(p => offDaysCountInMonth(p.id, gen.year, gen.month) === 0));
+  return sortPeople(state.people.filter(p => !genAppendInSchedule(p)));
 }
 function genAppendExisting(){
-  return sortPeople(state.people.filter(p => offDaysCountInMonth(p.id, gen.year, gen.month) > 0));
+  return sortPeople(state.people.filter(p => genAppendInSchedule(p)));
 }
 function genAppendStartDefault(){
   const t = new Date();
@@ -5100,6 +5163,7 @@ function genAppendMVal(){
   return gen.appendM != null ? Math.max(gen.appendM, peak) : peak + 1; // sugestão: um a mais que o dia mais cheio de hoje
 }
 function genBuildAppendConfig(){
+  if(!state.unavailDays) state.unavailDays = {};
   const { D, dows } = genDayInfo(gen.year, gen.month);
   const prefix = monthKey(gen.year, gen.month) + '-';
   const startIdx = genClamp(gen.appendStart, 1, D) - 1;
@@ -5126,7 +5190,17 @@ function genBuildAppendConfig(){
   const ids = ordered.map(p => p.id);
   const groups = genActiveGroups(ids).map(g => g.map(id => ids.indexOf(id)));
   const cleanIdx = ordered.map((p, i) => genGroupOf(p) === 'limpeza' ? i : -1).filter(i => i >= 0);
+  // Quem conta como "disponível" (mesma regra do rodapé da tabela): rampas; sem rampas, todo mundo.
+  let rampIdx = ordered.map((p, i) => GEN_RAMP_GROUPS.includes(genGroupOf(p)) ? i : -1).filter(i => i >= 0);
+  if(!rampIdx.length) rampIdx = ordered.map((p, i) => i);
+  // Indisponíveis (viagem, atestado...) por dia: não folgam, mas também não trabalham.
+  const unavCount = new Array(D).fill(0);
+  rampIdx.forEach(i => (state.unavailDays[ordered[i].id] || []).forEach(ds => {
+    if(ds.startsWith(prefix)){ const d = parseInt(ds.slice(8, 10), 10); if(d >= 1 && d <= D) unavCount[d - 1]++; }
+  }));
+  const minWork = Math.max(1, Math.round(rampIdx.length * 2 / 3)); // ex.: 12 pessoas → pelo menos 8 trabalhando (no máx. 4 fora)
   return {
+    rampIdx, unavCount, minWork,
     year: gen.year, month: gen.month, D, dows, people, groups, cleanIdx,
     W: GEN_MAX_WORK, SW: gen.rules.maxSun, M: genAppendMVal(),
     rules: { offs: offsVal }, maxOffs: MAX_OFF_DAYS_PER_MONTH, append: true
