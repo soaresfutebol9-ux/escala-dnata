@@ -957,6 +957,7 @@
   .gen-cell.req{ background: var(--c-desejada); color: #0F1720; }
   .gen-cell.fa{ background: var(--accent); color: #0F1720; }
   .gen-cell.sel{ outline: 2px solid #fff; outline-offset: 1px; }
+  .gen-cell.chg{ outline: 2px dashed #FBBF24; outline-offset: 1px; }
   .gen-cell.unav{ background: repeating-linear-gradient(135deg, #7F1D1D 0 4px, #991B1B 4px 8px); color: #FECACA; font-size: 9.5px; }
   .gen-full-host .gen-table td.c[data-p]{ cursor: pointer; }
   .gen-full-msg{
@@ -3304,7 +3305,7 @@ function genValidate(cfg, offs){
     const dws = s ? dows.slice(s) : dows;
     const forced = s ? P.forced.slice(s) : P.forced;
     const DD = a.length;
-    const need = P.isNew ? P.K : cfg.rules.offs;
+    const need = (P.isNew || P.flex) ? P.K : cfg.rules.offs;
     const faMode = P._faRelaxed ? 'none' : P.faMode;
     const sunRule = P.sunRule && !P._sunRelaxed;
     const count = a.filter(Boolean).length;
@@ -3532,10 +3533,17 @@ function genSolveOnce(cfg, rng){
         else c += 25 * (-over);
       }
       if(noiseAmp) c += rng() * noiseAmp;
+      const Pf = cfg.people[i];
+      if(Pf.flex){
+        // reagrupar só quando precisa: mudar uma folga de lugar custa caro; dia indisponível nunca recebe folga
+        if(Pf.locked[d]){ if(!Pf.orig[d]) c = GEN_INF; }
+        else if(!Pf.orig[d]) c += 3000;
+        if(Pf.unav[d]) c = GEN_INF;
+      }
       costOff[d] = c;
     }
     const Pi = cfg.people[i];
-    const pat = Pi.isNew ? genBestPatternFrom(Pi, cfg, costOff, Pi.startDay || 0) : genBestPattern(Pi, cfg, costOff, 0);
+    const pat = Pi.isNew ? genBestPatternFrom(Pi, cfg, costOff, Pi.startDay || 0) : (Pi.flex ? genBestPatternFrom(Pi, cfg, costOff, 0) : genBestPattern(Pi, cfg, costOff, 0));
     if(!pat) return null;
     addPerson(i, pat);
     return pat;
@@ -3579,6 +3587,8 @@ function genSolveOnce(cfg, rng){
   if(cfg.boost){
     for(let d = 0; d < D; d++) if(cfg.boost[d]) boostPen += 300 * rampOff[d] + 30000 * Math.max(0, rampOff[d] - cfg.boostMax[d]);
   }
+  let movePen = 0;
+  cfg.people.forEach((P, i) => { if(P.flex) for(let d = 0; d < D; d++) if(offs[i][d] && !P.orig[d]) movePen += 2500; });
   let clash = 0;
   if(cfg.softGroups) genGroupClashes(cfg, offs).forEach(c => { clash += c.days.length; });
   // Cobertura das restrições: o ideal é sempre ter alguém do grupo de folga. Só conta como
@@ -3597,7 +3607,7 @@ function genSolveOnce(cfg, rng){
     }
     coverPen += 150 * run * run;
   });
-  return { offs, issues, clash, load: Array.from(load), cleanOff: Array.from(cleanOff), score: issues.length * 100000 + clash * 20000 + balance + cleanPen + coverPen + boostPen };
+  return { offs, issues, clash, load: Array.from(load), cleanOff: Array.from(cleanOff), score: issues.length * 100000 + clash * 20000 + balance + cleanPen + coverPen + boostPen + movePen };
 }
 
 function genDiffCount(a, b){
@@ -3758,6 +3768,76 @@ function genSetLoadingSub(txt){
 
 // Quando nenhuma escala válida foi achada, tenta descobrir qual filtro está pesando
 // (testando "e se eu aumentasse o limite por dia?" e "e se eu tirasse essa restrição?").
+// Explica, caso a caso, por que a pessoa nova não encaixa (modo "acrescentar").
+async function genDiagnoseAppend(cfg, seed){
+  const items = [];
+  const D = cfg.D, W = cfg.W, M = cfg.M;
+  const frozenIdx = cfg.people.map((P, i) => P.frozen ? i : -1).filter(i => i >= 0);
+  const names = (d) => frozenIdx.filter(i => cfg.people[i].forced[d]).map(i => cfg.people[i].name);
+  // por que o dia d não pode receber folga de newIdx (ou null se pode)
+  const blockReason = (newIdx, d, Mx) => {
+    const ex = names(d);
+    if(ex.length >= Mx) return { kind: 'cheio', who: ex };
+    for(const g of cfg.groups){
+      if(!g.includes(newIdx)) continue;
+      const mate = g.filter(i => i !== newIdx && cfg.people[i].frozen && cfg.people[i].forced[d]);
+      if(mate.length) return { kind: 'restricao', who: mate.map(i => cfg.people[i].name) };
+    }
+    return null;
+  };
+  const feasible = (P, newIdx, Mx, over) => {
+    const cost = new Float64Array(D);
+    for(let d = 0; d < D; d++) if(d >= (P.startDay || 0) && blockReason(newIdx, d, Mx)) cost[d] = GEN_INF;
+    return !!genBestPatternFrom(Object.assign({}, P, over || {}), cfg, cost, P.startDay || 0);
+  };
+  const dayTxt = d => `dia ${d + 1}`;
+  let anyAlone = false;
+  cfg.people.forEach((P, ni) => {
+    if(!P.isNew) return;
+    const s0 = P.startDay || 0;
+    if(feasible(P, ni, M)) return;
+    anyAlone = true;
+    // maior sequência de dias bloqueados (a pessoa não pode trabalhar mais de W dias seguidos)
+    let best = null, run = null;
+    for(let d = s0; d <= D; d++){
+      const br = d < D ? blockReason(ni, d, M) : null;
+      if(br){ if(!run) run = { a: d, b: d, list: [] }; run.b = d; run.list.push({ d, br }); }
+      else { if(run && (!best || run.b - run.a > best.b - best.a)) best = run; run = null; }
+    }
+    const len = best ? best.b - best.a + 1 : 0;
+    let detail;
+    if(best && len > W){
+      const sample = best.list.slice(0, 3).map(x => `${dayTxt(x.d)}: ${x.br.kind === 'cheio' ? `já folgam ${x.br.who.join(', ')} (limite ${M})` : `${x.br.who.join(', ')} folga${x.br.who.length > 1 ? 'm' : ''} e tem restrição com ${P.name}`}`).join(' · ');
+      detail = `${P.name} não pode trabalhar mais de ${W} dias seguidos, então precisa folgar a cada ${W + 1} dias. Só que do dia ${best.a + 1} ao dia ${best.b + 1} (${len} dias seguidos) nenhum dia está livre para ele. ${sample}.`;
+    }else{
+      let why = '';
+      if(feasible(P, ni, M, { faMode: 'never' })) why = 'A folga agrupada (FA) é o que não cabe: ela precisa de sábado+domingo ou domingo+segunda livres.';
+      else if(feasible(P, ni, M, { faMode: 'never', sunRule: false })) why = 'A regra de 1 domingo de folga é o que não cabe: os domingos estão cheios ou bloqueados.';
+      else why = `Com ${P.K} folgas nos dias que restam, os dias livres não se encaixam com os ${W} dias seguidos de trabalho e a regra de folgas coladas.`;
+      detail = `${P.name} não encontrou um padrão válido nos dias que sobraram. ${why}`;
+    }
+    let okM = null;
+    for(let k = M + 1; k <= 8 && !okM; k++) if(feasible(P, ni, k)) okM = k;
+    const fixes = [];
+    if(okM) fixes.push(`Subindo o máximo por dia para ${okM}, ele sozinho já encaixa (se houver mais de um novato, pode precisar de mais um)`);
+    if(feasible(P, ni, M, { faMode: 'never' }) ) fixes.push('ou marque “Sem FA” para ele');
+    items.push({ title: `${P.name}: não encaixa sem mexer em outras folgas`, detail,
+      fix: (fixes.length ? fixes.join(', ') + '.' : 'Aumente o máximo por dia, mude o dia de início ou as folgas dele.') });
+  });
+  // tentamos reagrupar folgas de quem já estava na escala e mesmo assim não fechou
+  items.push({
+    title: 'Reagrupar folgas de quem já está na escala',
+    detail: 'Tentei mexer o mínimo possível nas folgas de quem já estava (só dos dias de entrada em diante, sem tocar em dias indisponíveis) e, mesmo assim, não achei uma escala que cumpra todas as regras.',
+    fix: anyAlone ? 'Aumente “Máx. pessoas de folga no mesmo dia” (vai até 8), escolha “Sem FA” para o novato ou mude o primeiro dia dele.' : ''
+  });
+  if(!anyAlone){
+    // cada um cabe sozinho; o problema é o conjunto
+    const extra = await genDiagnoseRun(cfg, null, seed);
+    items.unshift({ title: 'Cabe cada pessoa sozinha, mas não todas juntas', detail: 'Quando os novatos entram juntos, os dias livres não bastam para todos respeitarem o limite por dia e as outras regras ao mesmo tempo.', fix: 'Aumente o máximo de pessoas de folga por dia ou escolha um dia de início diferente.' });
+  }
+  return items;
+}
+
 async function genDiagnoseRun(cfg, bad, seed){
   const items = [];
   const generic = { title: 'Não encontrei uma combinação válida', detail: 'Com esses filtros juntos, nenhuma escala passou em todas as regras.', fix: 'Diminua as folgas por pessoa, tire pedidos ou restrições, ou aumente o máximo de pessoas de folga por dia.' };
@@ -4440,7 +4520,7 @@ function genTableHtml(cfg, sol){
       const delay = Math.min(i * 24 + d * 7, 600);
       const editable = !P.frozen && !(P.isNew && d < (P.startDay || 0));
       const isSel = !!(gen && gen.sel && gen.sel.sol === sol && gen.sel.p === i && gen.sel.d === d);
-      cells += `<td class="c ${(dows[d] === 0 || dows[d] === 6) ? 'wknd' : ''} ${d === todayIdx ? 'today' : ''} ${(P.isNew && d < (P.startDay || 0)) ? 'pre' : ''}"${editable ? ` data-p="${i}" data-d="${d}"` : ''}>${a[d] ? `<span class="gen-cell ${cls} ${isSel ? 'sel' : ''}" style="animation-delay:${delay}ms">${isFa ? 'FA' : 'F'}</span>` : ((P.unav && P.unav[d]) ? `<span class="gen-cell unav" title="Indisponível">IN</span>` : genCodeBadge(cfg, i, d))}</td>`;
+      cells += `<td class="c ${(dows[d] === 0 || dows[d] === 6) ? 'wknd' : ''} ${d === todayIdx ? 'today' : ''} ${(P.isNew && d < (P.startDay || 0)) ? 'pre' : ''}"${editable ? ` data-p="${i}" data-d="${d}"` : ''}>${a[d] ? `<span class="gen-cell ${cls} ${isSel ? 'sel' : ''} ${(P.flex && !P.orig[d]) ? 'chg' : ''}" style="animation-delay:${delay}ms">${isFa ? 'FA' : 'F'}</span>` : ((P.unav && P.unav[d]) ? `<span class="gen-cell unav" title="Indisponível">IN</span>` : genCodeBadge(cfg, i, d))}</td>`;
     }
     const fnPerson = (state.people || []).find(x => x.id === P.id);
     const fnDef = fnPerson ? fnById(genGroupOf(fnPerson)) : null;
@@ -4502,7 +4582,17 @@ function genOptionInner(i, noAnim){
   const withFa = cfg.people.filter((P, k) => genFaFirstDays(sol.offs[k], cfg.dows).length > 0).length;
   let meta = `<div class="gen-opt-meta">No máximo ${maxLoad} pessoa${maxLoad > 1 ? 's' : ''} de folga no mesmo dia · ${withFa} com FA</div>`;
   if(cfg.append){
-    meta = `<div class="gen-opt-meta">As folgas de quem já estava na escala foram mantidas.</div>`;
+    const moved = [];
+    cfg.people.forEach((P, k) => {
+      if(!P.flex) return;
+      const rem = [], add = [];
+      for(let d = 0; d < cfg.D; d++){ if(P.orig[d] && !sol.offs[k][d]) rem.push(d + 1); if(!P.orig[d] && sol.offs[k][d]) add.push(d + 1); }
+      if(rem.length || add.length) moved.push({ name: P.name, rem, add });
+    });
+    meta = moved.length
+      ? `<div class="gen-opt-meta" style="color:#FBBF24;"><b>Para encaixar, ${moved.length} pessoa${moved.length > 1 ? 's' : ''} que já estava${moved.length > 1 ? 'm' : ''} na escala precisa${moved.length > 1 ? 'm' : ''} mudar folga</b> (marcadas com borda tracejada na tabela):</div>` +
+        moved.map(m => `<div class="gen-opt-meta"><b>${genEsc(m.name)}</b>: ${m.rem.map((r, j) => m.add[j] ? `a folga do dia ${r} passa para o dia ${m.add[j]}` : `tira a folga do dia ${r}`).join('; ')}</div>`).join('')
+      : `<div class="gen-opt-meta">As folgas de quem já estava na escala foram mantidas.</div>`;
     cfg.people.forEach((P, k) => {
       if(!P.isNew) return;
       const days = sol.offs[k].map((v, d) => v ? d + 1 : null).filter(Boolean);
@@ -5162,7 +5252,7 @@ function genAppendMVal(){
   const peak = genAppendPeak();
   return genClamp(gen.appendM != null ? gen.appendM : peak + 1, 1, 8); // livre de 1 a 8; sugestão: um a mais que o dia mais cheio de hoje
 }
-function genBuildAppendConfig(){
+function genBuildAppendConfig(flex){
   if(!state.unavailDays) state.unavailDays = {};
   const { D, dows } = genDayInfo(gen.year, gen.month);
   const prefix = monthKey(gen.year, gen.month) + '-';
@@ -5185,8 +5275,19 @@ function genBuildAppendConfig(){
     return { id: p.id, name: p.name, forced, fixedMask: new Array(D).fill(false), reqMask: req, forcedCount: n, forcedSundays: sun,
       sunRule: true, faMode: 'must', carryWork: 0, carrySun: 0, K: n, frozen: true };
   };
+  // Modo flexível: quem já estava na escala pode ter folgas reagrupadas (só dos dias de entrada em diante).
+  const mkFlex = p => {
+    const o = mkOld(p);
+    const orig = o.forced.slice();
+    const locked = new Array(D).fill(false);
+    for(let d = 0; d < Math.min(startIdx, D); d++) locked[d] = true; // o que já passou não muda
+    const forced = orig.map((v, d) => v && locked[d]);
+    const unav = Array.from({ length: D }, (_, d) => ((state.unavailDays || {})[p.id] || []).includes(iso(gen.year, gen.month, d + 1)));
+    let n = 0, sun = 0; forced.forEach((v, d) => { if(v){ n++; if(dows[d] === 0) sun++; } });
+    return Object.assign({}, o, { frozen: false, flex: true, orig, locked, unav, forced, forcedCount: n, forcedSundays: sun, K: o.K });
+  };
   const ordered = newList.concat(oldList);
-  const people = newList.map(mkNew).concat(oldList.map(mkOld));
+  const people = newList.map(mkNew).concat(oldList.map(flex ? mkFlex : mkOld));
   const ids = ordered.map(p => p.id);
   const groups = genActiveGroups(ids).map(g => g.map(id => ids.indexOf(id)));
   const cleanIdx = ordered.map((p, i) => genGroupOf(p) === 'limpeza' ? i : -1).filter(i => i >= 0);
@@ -5203,7 +5304,7 @@ function genBuildAppendConfig(){
     rampIdx, unavCount, minWork,
     year: gen.year, month: gen.month, D, dows, people, groups, cleanIdx,
     W: GEN_MAX_WORK, SW: gen.rules.maxSun, M: genAppendMVal(),
-    rules: { offs: offsVal }, maxOffs: MAX_OFF_DAYS_PER_MONTH, append: true
+    rules: { offs: offsVal }, maxOffs: MAX_OFF_DAYS_PER_MONTH, append: true, flexMode: !!flex
   };
 }
 
@@ -5314,11 +5415,19 @@ async function genGenerate(animate){
         if(!gen || token !== gen.runToken) return;
         if(run2.options.length){ run = run2; usedCfg = soft; }
       }
+      if(!run.options.length && append){
+        // não coube sem mexer em ninguém: tenta reagrupar folgas de quem já está na escala (mudando o mínimo)
+        genSetLoadingSub('Não coube sem mexer em ninguém. Tentando reagrupar o mínimo de folgas…');
+        const fcfg = genBuildAppendConfig(true);
+        const run3 = await genRun(fcfg, seed + 29, { want: 3, budget: 9000 });
+        if(!gen || token !== gen.runToken) return;
+        if(run3.options.length){ run = run3; usedCfg = fcfg; }
+      }
       if(run.options.length){
         result = { cfg: usedCfg, options: run.options, active: 0, error: null };
       }else{
         genSetLoadingSub('Analisando o que está impedindo…');
-        const items = await genDiagnoseRun(cfg, run.bestBad, seed);
+        const items = append ? await genDiagnoseAppend(cfg, seed) : await genDiagnoseRun(cfg, run.bestBad, seed);
         if(!gen || token !== gen.runToken) return;
         result = { cfg, options: [], active: 0, error: { problems: items } };
       }
@@ -5341,7 +5450,9 @@ function genApply(){
   const { year, month } = cfg;
   const key = monthKey(year, month);
   const prefix = key + '-';
-  const hasExisting = cfg.people.some(P => !P.frozen && (state.offDays[P.id] || []).some(ds => ds.startsWith(prefix)));
+  const movedNames = cfg.people.map((P, k) => (P.flex && sol.offs[k].some((v, d) => v !== P.orig[d])) ? P.name : null).filter(Boolean);
+  const hasExisting = cfg.people.some(P => !P.frozen && !P.flex && (state.offDays[P.id] || []).some(ds => ds.startsWith(prefix)));
+  if(movedNames.length && !confirm(`Para encaixar a pessoa nova, vou mudar folgas de: ${movedNames.join(', ')}. Continuar?`)) return;
   if(hasExisting && !confirm(`Isso vai substituir as folgas atuais das pessoas selecionadas em ${MONTHS[month]} de ${year}. Continuar?`)) return;
 
   if(!state.publishedMonths) state.publishedMonths = [];
@@ -5351,15 +5462,16 @@ function genApply(){
   if(!state.requestedOffDays) state.requestedOffDays = {};
   if(!state.faMonths) state.faMonths = {};
   const selectedIds = cfg.people.filter(P => !P.frozen).map(P => P.id);
+  const joinIds = cfg.people.filter(P => !P.frozen && !P.flex).map(P => P.id); // quem foi só reagrupado mantém a marca de entrada
   const faIds = cfg.people.filter((P, i) => !P.frozen && genFaFirstDays(sol.offs[i], cfg.dows).length > 0).map(P => P.id);
   state.faMonths[key] = (state.faMonths[key] || []).filter(id => !selectedIds.includes(id)).concat(faIds);
   if(!state.midMonthJoiners) state.midMonthJoiners = {};
   {
-    const joiners = (state.midMonthJoiners[key] || []).filter(id => !selectedIds.includes(id));
+    const joiners = (state.midMonthJoiners[key] || []).filter(id => !joinIds.includes(id));
     if(cfg.append) cfg.people.forEach(P => { if(P.isNew && !P.frozen) joiners.push(P.id); });
     if(!state.joinerStartDay) state.joinerStartDay = {};
     const sdMap = Object.assign({}, state.joinerStartDay[key] || {});
-    selectedIds.forEach(id => { delete sdMap[id]; });
+    joinIds.forEach(id => { delete sdMap[id]; });
     if(cfg.append) cfg.people.forEach(P => { if(P.isNew && !P.frozen && (P.startDay || 0) > 0) sdMap[P.id] = P.startDay + 1; });
     if(Object.keys(sdMap).length) state.joinerStartDay[key] = sdMap; else delete state.joinerStartDay[key];
     if(joiners.length) state.midMonthJoiners[key] = joiners; else delete state.midMonthJoiners[key];
@@ -5371,11 +5483,14 @@ function genApply(){
     const newDays = [];
     sol.offs[i].forEach((isOffDay, d) => { if(isOffDay) newDays.push(iso(year, month, d + 1)); });
     state.offDays[P.id] = keepOther.concat(newDays);
+    newDays.forEach(ds => { if(getShiftCode(P.id, ds)) setShiftCode(P.id, ds, null); });
 
     const reqKeep = (state.requestedOffDays[P.id] || []).filter(ds => !ds.startsWith(prefix));
-    const reqNew = (gen.requests[P.id] ? [...gen.requests[P.id]] : [])
-      .filter(day => day >= 1 && day <= cfg.D && sol.offs[i][day - 1])
-      .map(day => iso(year, month, day));
+    const reqNew = P.flex
+      ? (state.requestedOffDays[P.id] || []).filter(ds => ds.startsWith(prefix) && sol.offs[i][parseInt(ds.slice(8, 10), 10) - 1])
+      : (gen.requests[P.id] ? [...gen.requests[P.id]] : [])
+          .filter(day => day >= 1 && day <= cfg.D && sol.offs[i][day - 1])
+          .map(day => iso(year, month, day));
     const reqAll = reqKeep.concat(reqNew);
     if(reqAll.length) state.requestedOffDays[P.id] = reqAll; else delete state.requestedOffDays[P.id];
 
