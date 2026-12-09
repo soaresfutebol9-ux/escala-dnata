@@ -412,6 +412,21 @@
 
   .team-list{ display: flex; flex-direction: column; gap: 8px; }
 
+  .team-group{ margin-bottom: 10px; }
+  .team-group-head{
+    width: 100%; display: flex; align-items: center; gap: 10px; text-align: left;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px 14px; color: var(--text); font: inherit; cursor: pointer;
+  }
+  .team-group-head:active{ background: var(--surface-2); }
+  .team-group .tg-bar{ width: 4px; height: 22px; border-radius: 3px; flex-shrink: 0; }
+  .team-group .tg-name{ font-size: 16px; font-weight: 700; flex: 1; }
+  .team-group .tg-count{ font-size: 12px; font-weight: 700; color: var(--text-dim); background: var(--surface-2); border-radius: 999px; padding: 3px 9px; }
+  .team-group .tg-chev{ color: var(--text-dim); transition: transform .2s ease; }
+  .team-group.open .tg-chev{ transform: rotate(180deg); }
+  .team-group-body{ display: none; padding-top: 8px; }
+  .team-group.open .team-group-body{ display: block; }
+  .team-group-body .team-card:last-child{ margin-bottom: 0; }
   .team-card{
     background: var(--surface);
     border: 1px solid var(--border);
@@ -1090,7 +1105,7 @@
   .shift-bubble.below::after{ bottom:auto; top:-5px; transform:rotate(225deg); }
   .shift-bubble .sb-code{ font-weight:800; font-family:'Space Grotesk',sans-serif; }
   .shift-bubble.a .sb-code{ color:#FBBF24; } .shift-bubble.b .sb-code{ color:#A78BFA; }
-  .shift-bubble.reg{ pointer-events:auto; gap:8px 10px; padding:8px 8px 8px 12px; flex-wrap:wrap; max-width:270px; }
+  .shift-bubble.reg{ pointer-events:auto; gap:8px 10px; padding:8px 8px 8px 12px; flex-wrap:wrap; width:max-content; min-width:210px; max-width:280px; }
   .shift-bubble.reg .sb-copy{ margin-left:auto; }
   .shift-bubble .sb-nm{ font-weight:700; color:var(--text); flex-basis:100%; white-space:normal; }
   .shift-bubble .sb-reg-l{ color:var(--text-dim); font-weight:600; }
@@ -1149,12 +1164,12 @@
   .gen-table th.dh, .gen-table td.c, .gen-table tr.foot td:not(.nm){ border-left: 1px solid rgba(255,255,255,0.09); }
   .gen-table th, .gen-table td{ border-bottom-color: rgba(255,255,255,0.12); }
   .gen-table th.dh.wknd, .gen-table td.c.wknd, .gen-table tr.foot td.wknd{
-    background-image: linear-gradient(rgba(255,107,53,0.16), rgba(255,107,53,0.16));
+    background-image: linear-gradient(rgba(255,107,53,0.05), rgba(255,107,53,0.05));
   }
-  .gen-table th.dh.wknd{ background-image: linear-gradient(rgba(255,107,53,0.30), rgba(255,107,53,0.30)); }
-  .gen-table th.dh.wknd .dn, .gen-table th.dh.wknd .dw{ color: #FF8A5C; }
+  .gen-table th.dh.wknd{ background-image: linear-gradient(rgba(255,107,53,0.07), rgba(255,107,53,0.07)); }
+  .gen-table th.dh.wknd .dn, .gen-table th.dh.wknd .dw{ color: #E9A07F; }
   .gen-table :is(th, td).wknd + :is(th, td):not(.wknd),
-  .gen-table :is(th, td):not(.wknd) + :is(th, td).wknd{ border-left: 2px solid rgba(255,107,53,0.60); }
+  .gen-table :is(th, td):not(.wknd) + :is(th, td).wknd{ border-left: 2px solid rgba(255,107,53,0.32); }
   .gen-table td.c.pre::after{ content:'–'; color:var(--text-faint); opacity:.7; font-size:12px; }
   .gen-newtag{ font-size:9px; font-weight:700; background:var(--accent); color:#0F1720; border-radius:5px; padding:1px 4px; margin-left:5px; vertical-align:middle; }
   @media (prefers-reduced-motion: reduce){
@@ -2291,7 +2306,7 @@ function renderEscalaList(){
     list.innerHTML = `<div class="empty-state"><p>Nenhuma pessoa encontrada para "${document.getElementById('escalaSearchInput').value.trim()}".</p></div>`;
     return;
   }
-  list.innerHTML = filtered.map(p=>{
+  const escalaCard = p => {
     const chips = (p.functions||[]).map(fid=>{
       const f = fnById(fid);
       return f ? `<span class="fn-chip" style="background:${f.hex}">${f.name}</span>` : '';
@@ -2306,7 +2321,13 @@ function renderEscalaList(){
         <button class="roster-toggle ${inRoster?'active':''}" data-roster="${p.id}">${inRoster ? 'Incluído ✓' : 'Incluir no mês'}</button>
       </div>
     </div>`;
-  }).join('');
+  };
+  // no cabeçalho: quantos do grupo já estão incluídos no mês; durante uma busca os grupos abrem sozinhos
+  list.innerHTML = teamGroupsHtml(filtered, escalaCard, escalaOpenGroups, {
+    forceOpen: !!query,
+    countText: ms => `${ms.filter(m => isInRoster(m.id, calYear, calMonth)).length}/${ms.length}`
+  });
+  bindTeamGroupToggles(list, escalaOpenGroups);
   list.querySelectorAll('button[data-roster]').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       const personId = btn.dataset.roster;
@@ -2326,6 +2347,47 @@ function normalizeText(s){
   return (s||'').toString().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 }
 
+// ---- grupos por função (Equipe e Escala): um grupo por pessoa, pela função principal; toque no título abre/fecha ----
+const TEAM_GROUPS = [
+  { id: 'lider', name: 'Líder', hex: '#FF6B35' }, { id: 'operador', name: 'Operador', hex: '#FBBF24' },
+  { id: 'triagem', name: 'Triagem', hex: '#A78BFA' }, { id: 'limpeza', name: 'Limpeza', hex: '#2DD4BF' },
+  { id: 'porao', name: 'Porão', hex: '#5B7FFF' }, { id: 'none', name: 'Sem função', hex: '#6B7785' }
+];
+function teamGroupOf(p){
+  return (TEAM_GROUPS.find(g => g.id !== 'none' && (p.functions || []).includes(g.id)) || TEAM_GROUPS[TEAM_GROUPS.length - 1]).id;
+}
+// opts.countText(members) troca o número do cabeçalho; opts.forceOpen abre todos (ex.: durante uma busca)
+function teamGroupsHtml(people, cardFn, openSet, opts){
+  opts = opts || {};
+  return TEAM_GROUPS.map(g => {
+    const members = people.filter(p => teamGroupOf(p) === g.id);
+    if(!members.length) return '';
+    const open = opts.forceOpen || openSet.has(g.id);
+    const count = opts.countText ? opts.countText(members) : members.length;
+    return `<div class="team-group ${open ? 'open' : ''}" data-group="${g.id}">
+      <button class="team-group-head" type="button" data-group-toggle="${g.id}" aria-expanded="${open}">
+        <span class="tg-bar" style="background:${g.hex}"></span>
+        <span class="tg-name">${g.name}</span>
+        <span class="tg-count">${count}</span>
+        <svg class="tg-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="team-group-body">${members.map(cardFn).join('')}</div>
+    </div>`;
+  }).join('');
+}
+function bindTeamGroupToggles(list, openSet){
+  list.querySelectorAll('[data-group-toggle]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.groupToggle, box = btn.closest('.team-group');
+      const nowOpen = !box.classList.contains('open');
+      box.classList.toggle('open', nowOpen);
+      btn.setAttribute('aria-expanded', String(nowOpen));
+      if(nowOpen) openSet.add(id); else openSet.delete(id);
+    });
+  });
+}
+const teamOpenGroups = new Set(); // grupos da Equipe abertos (todos fechados ao entrar)
+const escalaOpenGroups = new Set(); // grupos da aba Escala abertos
 function renderTeam(){
   const list = document.getElementById('teamList');
   if(state.people.length === 0){
@@ -2333,7 +2395,7 @@ function renderTeam(){
     return;
   }
   const filtered = sortPeopleEscala(state.people);
-  list.innerHTML = filtered.map(p=>{
+  const card = p => {
     const chips = (p.functions||[]).map(fid=>{
       const f = fnById(fid);
       return f ? `<span class="fn-chip" style="background:${f.hex}">${f.name}</span>` : '';
@@ -2348,7 +2410,9 @@ function renderTeam(){
         <button class="icon-btn-sm" data-action="edit" data-id="${p.id}" title="Editar">✎</button>
       </div>
     </div>`;
-  }).join('');
+  };
+  list.innerHTML = teamGroupsHtml(filtered, card, teamOpenGroups);
+  bindTeamGroupToggles(list, teamOpenGroups);
 
   list.querySelectorAll('[data-action="edit"]').forEach(btn=>{
     btn.addEventListener('click', ()=> openPersonModal(btn.dataset.id));
@@ -4903,15 +4967,21 @@ function showShiftCodeInfo(e){
   const scroller = (full && full.classList.contains('open')) ? document.getElementById('genFullHost') : wrap;
   const cx = table.offsetLeft + td.offsetLeft + td.offsetWidth / 2;
   const cellTop = table.offsetTop + td.offsetTop;
-  const bw = b.offsetWidth, bh = b.offsetHeight, gap = 7;
   const minX = scroller.scrollLeft + 6, maxX = scroller.scrollLeft + scroller.clientWidth - 6;
-  let left = cx - bw / 2;
-  left = Math.max(minX, Math.min(left, maxX - bw));
-  let top = cellTop - bh - gap, below = false;
-  if(top < 2){ top = cellTop + td.offsetHeight + gap; below = true; }
+  b.style.left = Math.max(minX, scroller.scrollLeft + 14) + 'px'; // mede o tamanho já na posição final
+  b.style.top = '0px';
+  const bw = b.offsetWidth, bh = b.offsetHeight, gap = 7;
+  const left = Math.max(minX, Math.min(scroller.scrollLeft + 14, maxX - bw));
+  // abaixo só se couber sem passar das linhas de pessoas (não cobre "Disponíveis" nem sai da tabela);
+  // senão, o balão sobe para cima do nome
+  const lastRow = table.querySelector('tr:not(.foot):last-of-type') || td.parentElement;
+  const bodyBottom = table.offsetTop + lastRow.offsetTop + lastRow.offsetHeight;
+  let below = cellTop + td.offsetHeight + gap + bh <= bodyBottom;
+  let top = below ? cellTop + td.offsetHeight + gap : cellTop - bh - gap;
+  if(!below && top < table.offsetTop){ below = true; top = cellTop + td.offsetHeight + gap; } // sem espaço em cima: volta para baixo
   b.style.left = left + 'px';
   b.style.top = top + 'px';
-  b.style.setProperty('--ax', Math.max(10, Math.min(bw - 10, cx - left)) + 'px');
+  b.style.setProperty('--ax', '32px');
   if(below) b.classList.add('below');
   requestAnimationFrame(() => b.classList.add('show'));
   b._t = setTimeout(closeShiftBubble, 3500);
