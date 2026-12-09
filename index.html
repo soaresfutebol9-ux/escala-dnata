@@ -424,9 +424,20 @@
   .team-group .tg-count{ font-size: 12px; font-weight: 700; color: var(--text-dim); background: var(--surface-2); border-radius: 999px; padding: 3px 9px; }
   .team-group .tg-chev{ color: var(--text-dim); transition: transform .2s ease; }
   .team-group.open .tg-chev{ transform: rotate(180deg); }
-  .team-group-body{ display: none; padding-top: 8px; }
-  .team-group.open .team-group-body{ display: block; }
+  /* abre e fecha deslizando: a altura anima de 0 a auto (grid 0fr → 1fr), com curva suave */
+  .team-group-body{ display: grid; grid-template-rows: 0fr; transition: grid-template-rows .46s cubic-bezier(.32,.72,0,1); }
+  .team-group.open .team-group-body{ grid-template-rows: 1fr; }
+  .team-group .tg-inner{ overflow: hidden; min-height: 0; opacity: 0; transform: translateY(-8px);
+    transition: opacity .28s ease, transform .46s cubic-bezier(.32,.72,0,1); }
+  .team-group.open .tg-inner{ opacity: 1; transform: none; transition-delay: .06s, 0s; }
+  .team-group .tg-pad{ padding-top: 8px; }
   .team-group-body .team-card:last-child{ margin-bottom: 0; }
+  .team-group-head{ transition: background .2s ease, border-color .2s ease; }
+  .team-group.open .team-group-head{ border-color: var(--border-strong, #3a4656); }
+  .team-group .tg-chev{ transition: transform .46s cubic-bezier(.32,.72,0,1); }
+  @media (prefers-reduced-motion: reduce){
+    .team-group-body, .team-group .tg-inner, .team-group .tg-chev{ transition: none; }
+  }
   .team-card{
     background: var(--surface);
     border: 1px solid var(--border);
@@ -1087,6 +1098,7 @@
   .gen-code-chip.on{ background:rgba(255,107,53,.16); border-color:var(--accent); }
   .gen-code-sep{ flex:0 0 1px; background:var(--border); margin:2px 2px; }
   .gen-table-wrap{ position:relative; }
+  #calSchedule .gen-table-wrap{ overflow-y: hidden; } /* a tabela da tela principal não rola na vertical */
   .shift-bubble{
     position:absolute; z-index:20; display:flex; align-items:center; gap:8px; white-space:nowrap;
     padding:7px 11px; border-radius:10px; background:var(--surface-3); border:1px solid var(--border);
@@ -1095,6 +1107,7 @@
     pointer-events:none;
   }
   .shift-bubble.show{ opacity:1; transform:none; }
+  .shift-bubble.reg, .shift-bubble.reg.below{ transform: none; }
   .shift-bubble.below{ transform:translateY(-4px) scale(.96); }
   .shift-bubble.below.show{ transform:none; }
   .shift-bubble::after{
@@ -2371,7 +2384,7 @@ function teamGroupsHtml(people, cardFn, openSet, opts){
         <span class="tg-count">${count}</span>
         <svg class="tg-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
-      <div class="team-group-body">${members.map(cardFn).join('')}</div>
+      <div class="team-group-body"><div class="tg-inner"><div class="tg-pad">${members.map(cardFn).join('')}</div></div></div>
     </div>`;
   }).join('');
 }
@@ -2380,9 +2393,25 @@ function bindTeamGroupToggles(list, openSet){
     btn.addEventListener('click', () => {
       const id = btn.dataset.groupToggle, box = btn.closest('.team-group');
       const nowOpen = !box.classList.contains('open');
+      if(nowOpen){
+        // acordeão: abrir um grupo fecha o que estava aberto (as duas animações rodam juntas)
+        list.querySelectorAll('.team-group.open').forEach(o => {
+          o.classList.remove('open');
+          const ob = o.querySelector('[data-group-toggle]'); if(ob) ob.setAttribute('aria-expanded', 'false');
+        });
+        openSet.clear(); openSet.add(id);
+      }else{
+        openSet.delete(id);
+      }
       box.classList.toggle('open', nowOpen);
       btn.setAttribute('aria-expanded', String(nowOpen));
-      if(nowOpen) openSet.add(id); else openSet.delete(id);
+      if(nowOpen){
+        // com o grupo de cima fechando, o cabeçalho sobe; acompanha suavemente se sair da tela
+        setTimeout(() => {
+          const r = btn.getBoundingClientRect();
+          if(r.top < 70) window.scrollBy({ top: r.top - 90, behavior: 'smooth' });
+        }, 380);
+      }
     });
   });
 }
@@ -4941,6 +4970,31 @@ function genMoveProblems(sol, pi, from, to){
 // Toque num dia com código (A, B4…) fora do modo Editar: abre um balãozinho colado no código com o horário.
 // O balão fica dentro da própria tabela (posição calculada sem depender da tela girada), então funciona
 // igual na tela principal e na expandida.
+// Posiciona o balão SEMPRE dentro da tabela (nunca estica a área de rolagem nem cria espaço embaixo):
+// abaixo da célula se couber sobre as linhas de pessoas; senão, acima dela.
+function placeBubbleInTable(b, td, table, scroller, centered){
+  const cx = table.offsetLeft + td.offsetLeft + td.offsetWidth / 2;
+  const cellTop = table.offsetTop + td.offsetTop;
+  const minX = scroller.scrollLeft + 6, maxX = scroller.scrollLeft + scroller.clientWidth - 6;
+  b.style.top = '0px';
+  b.style.left = Math.max(minX, centered ? cx - 40 : scroller.scrollLeft + 14) + 'px'; // mede já com a largura final
+  const bw = b.offsetWidth, bh = b.offsetHeight, gap = 7;
+  const left = centered
+    ? Math.max(minX, Math.min(cx - bw / 2, maxX - bw))
+    : Math.max(minX, Math.min(scroller.scrollLeft + 14, maxX - bw));
+  const bodyRows = table.querySelectorAll('tr:not(.foot)');
+  const lastRow = bodyRows.length ? bodyRows[bodyRows.length - 1] : td.parentElement;
+  const bodyBottom = table.offsetTop + lastRow.offsetTop + lastRow.offsetHeight;
+  const tblTop = table.offsetTop + 2, tblBottom = table.offsetTop + table.offsetHeight - 2;
+  let below = cellTop + td.offsetHeight + gap + bh <= bodyBottom;
+  let top = below ? cellTop + td.offsetHeight + gap : cellTop - bh - gap;
+  if(!below && top < tblTop){ below = true; top = cellTop + td.offsetHeight + gap; } // sem espaço em cima: volta para baixo
+  top = Math.max(tblTop, Math.min(top, tblBottom - bh - 6)); // trava dentro da tabela
+  b.style.left = left + 'px';
+  b.style.top = top + 'px';
+  b.style.setProperty('--ax', (centered ? Math.max(14, Math.min(bw - 14, cx - left)) : 32) + 'px');
+  b.classList.toggle('below', below);
+}
 function closeShiftBubble(){
   document.querySelectorAll('.shift-bubble').forEach(b => { clearTimeout(b._t); b.remove(); });
 }
@@ -4965,24 +5019,7 @@ function showShiftCodeInfo(e){
 
   const full = document.getElementById('genFull');
   const scroller = (full && full.classList.contains('open')) ? document.getElementById('genFullHost') : wrap;
-  const cx = table.offsetLeft + td.offsetLeft + td.offsetWidth / 2;
-  const cellTop = table.offsetTop + td.offsetTop;
-  const minX = scroller.scrollLeft + 6, maxX = scroller.scrollLeft + scroller.clientWidth - 6;
-  b.style.left = Math.max(minX, scroller.scrollLeft + 14) + 'px'; // mede o tamanho já na posição final
-  b.style.top = '0px';
-  const bw = b.offsetWidth, bh = b.offsetHeight, gap = 7;
-  const left = Math.max(minX, Math.min(scroller.scrollLeft + 14, maxX - bw));
-  // abaixo só se couber sem passar das linhas de pessoas (não cobre "Disponíveis" nem sai da tabela);
-  // senão, o balão sobe para cima do nome
-  const lastRow = table.querySelector('tr:not(.foot):last-of-type') || td.parentElement;
-  const bodyBottom = table.offsetTop + lastRow.offsetTop + lastRow.offsetHeight;
-  let below = cellTop + td.offsetHeight + gap + bh <= bodyBottom;
-  let top = below ? cellTop + td.offsetHeight + gap : cellTop - bh - gap;
-  if(!below && top < table.offsetTop){ below = true; top = cellTop + td.offsetHeight + gap; } // sem espaço em cima: volta para baixo
-  b.style.left = left + 'px';
-  b.style.top = top + 'px';
-  b.style.setProperty('--ax', '32px');
-  if(below) b.classList.add('below');
+  placeBubbleInTable(b, td, table, scroller, true);
   requestAnimationFrame(() => b.classList.add('show'));
   b._t = setTimeout(closeShiftBubble, 3500);
   return true;
@@ -5023,16 +5060,7 @@ function showRegBubble(td){
   });
   const full = document.getElementById('genFull');
   const scroller = (full && full.classList.contains('open')) ? document.getElementById('genFullHost') : wrap;
-  const cellTop = table.offsetTop + td.offsetTop;
-  const bw = b.offsetWidth, bh = b.offsetHeight, gap = 7;
-  const minX = scroller.scrollLeft + 6, maxX = scroller.scrollLeft + scroller.clientWidth - 6;
-  let left = Math.max(minX, Math.min(scroller.scrollLeft + 14, maxX - bw));
-  let top = cellTop + td.offsetHeight + gap, below = true;
-  if(top + bh > table.offsetTop + table.offsetHeight + 30){ top = cellTop - bh - gap; below = false; }
-  b.style.left = left + 'px';
-  b.style.top = top + 'px';
-  b.style.setProperty('--ax', '32px');
-  if(below) b.classList.add('below');
+  placeBubbleInTable(b, td, table, scroller, false);
   requestAnimationFrame(() => b.classList.add('show'));
   b._t = setTimeout(closeShiftBubble, 6000);
 }
