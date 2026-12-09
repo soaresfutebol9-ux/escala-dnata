@@ -1090,7 +1090,9 @@
   .shift-bubble.below::after{ bottom:auto; top:-5px; transform:rotate(225deg); }
   .shift-bubble .sb-code{ font-weight:800; font-family:'Space Grotesk',sans-serif; }
   .shift-bubble.a .sb-code{ color:#FBBF24; } .shift-bubble.b .sb-code{ color:#A78BFA; }
-  .shift-bubble.reg{ pointer-events:auto; gap:10px; padding:8px 8px 8px 12px; }
+  .shift-bubble.reg{ pointer-events:auto; gap:8px 10px; padding:8px 8px 8px 12px; flex-wrap:wrap; max-width:270px; }
+  .shift-bubble.reg .sb-copy{ margin-left:auto; }
+  .shift-bubble .sb-nm{ font-weight:700; color:var(--text); flex-basis:100%; white-space:normal; }
   .shift-bubble .sb-reg-l{ color:var(--text-dim); font-weight:600; }
   .shift-bubble .sb-reg{ font-weight:800; font-family:'Space Grotesk',sans-serif; color:var(--text); letter-spacing:.3px; }
   .shift-bubble .sb-copy{ width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px; border:1px solid var(--border); background:var(--surface-2,#1a2430); color:var(--text); cursor:pointer; padding:0; }
@@ -1141,6 +1143,18 @@
   .gen-table tr.frz td:not(.nm){ opacity:.55; }
   .gen-table tr.newp td.nm{ color:var(--accent); }
   .gen-table td.c.pre{ background:repeating-linear-gradient(45deg, rgba(255,255,255,.04) 0 4px, rgba(255,255,255,.14) 4px 8px); position:relative; }
+  /* dias que já passaram ficam mais apagados */
+  .gen-table th.dh.past, .gen-table td.c.past, .gen-table tr.foot td.past{ opacity: 0.4; }
+  /* linhas entre os dias e fim de semana bem visível */
+  .gen-table th.dh, .gen-table td.c, .gen-table tr.foot td:not(.nm){ border-left: 1px solid rgba(255,255,255,0.09); }
+  .gen-table th, .gen-table td{ border-bottom-color: rgba(255,255,255,0.12); }
+  .gen-table th.dh.wknd, .gen-table td.c.wknd, .gen-table tr.foot td.wknd{
+    background-image: linear-gradient(rgba(255,107,53,0.16), rgba(255,107,53,0.16));
+  }
+  .gen-table th.dh.wknd{ background-image: linear-gradient(rgba(255,107,53,0.30), rgba(255,107,53,0.30)); }
+  .gen-table th.dh.wknd .dn, .gen-table th.dh.wknd .dw{ color: #FF8A5C; }
+  .gen-table :is(th, td).wknd + :is(th, td):not(.wknd),
+  .gen-table :is(th, td):not(.wknd) + :is(th, td).wknd{ border-left: 2px solid rgba(255,107,53,0.60); }
   .gen-table td.c.pre::after{ content:'–'; color:var(--text-faint); opacity:.7; font-size:12px; }
   .gen-newtag{ font-size:9px; font-weight:700; background:var(--accent); color:#0F1720; border-radius:5px; padding:1px 4px; margin-left:5px; vertical-align:middle; }
   @media (prefers-reduced-motion: reduce){
@@ -1184,8 +1198,8 @@
       <button class="icon-btn" id="nextMonth">›</button>
     </div>
 
-    <div id="coverageConflictBanner"></div>
     <div class="cal-schedule" id="calSchedule"></div>
+    <div id="coverageConflictBanner"></div>
   </div>
 
   <!-- ESCALA VIEW -->
@@ -3410,7 +3424,9 @@ function genClashExplain(cfg, g){
 }
 
 const GEN_MAX_WORK = 5; // regra fixa: no máximo 5 dias seguidos trabalhando
-const GEN_CLEAN_MIN = 3; // meta: pelo menos 3 da Limpeza disponíveis em cada dia
+// meta da Limpeza: no máximo 1 pessoa de folga por dia, ou seja, sempre (nº da Limpeza − 1) disponíveis
+// (3 pessoas → pelo menos 2; 4 pessoas → pelo menos 3...). Vale para o maior número de dias possível.
+function genCleanMinFor(n){ return Math.max(0, n - 1); }
 
 // Quem entra no meio do mês: o padrão é calculado só do dia de início em diante.
 // Se as regras de FA/domingo não cabem no que sobrou do mês, elas são soltas na ordem
@@ -3540,10 +3556,11 @@ function genSolveOnce(cfg, rng){
         }
       }
       if(isClean[i]){
-        const allowed = Math.max(0, nClean - GEN_CLEAN_MIN);
+        const allowed = Math.max(0, nClean - genCleanMinFor(nClean));
         const over = cleanOff[d] + 1 - allowed;
         if(over > 0) c += 3000 * over * over;
         else c += 25 * (-over);
+        if(cleanOff[d] === 0) c -= 300; // dia sem folga da Limpeza: prefere preencher a juntar duas no mesmo dia
       }
       if(noiseAmp) c += rng() * noiseAmp;
       const Pf = cfg.people[i];
@@ -3595,8 +3612,9 @@ function genSolveOnce(cfg, rng){
   if(nClean){
     for(let d = 0; d < D; d++){
       const avail = nClean - cleanOff[d];
-      if(avail < GEN_CLEAN_MIN) cleanPen += 400 * (GEN_CLEAN_MIN - avail) * (GEN_CLEAN_MIN - avail);
-      else if(avail > GEN_CLEAN_MIN) cleanPen += 40 * (avail - GEN_CLEAN_MIN);
+      const cm = genCleanMinFor(nClean);
+      if(avail < cm) cleanPen += 400 * (cm - avail) * (cm - avail);
+      else if(avail > cm) cleanPen += 300 * (avail - cm);
     }
   }
   let boostPen = 0;
@@ -4197,7 +4215,7 @@ function genBuildConfig(){
   const rampIds = new Set(genRampPeople().map(p => p.id));
   const rampIdx = people.map((p, i) => rampIds.has(p.id) ? i : -1).filter(i => i >= 0);
   const boostMax = boost.map((on, d) => on ? genBoostMaxFor(d + 1) : null); // teto de folgas (rampas) por dia marcado
-  // Regra fixa: a equipe da Limpeza tenta manter pelo menos GEN_CLEAN_MIN disponíveis por dia
+  // Regra: a equipe da Limpeza tenta manter pelo menos (nº da Limpeza − 1) disponíveis por dia
   const cleanIdx = people.map((p, i) => genGroupOf(p) === 'limpeza' ? i : -1).filter(i => i >= 0);
   return {
     year: gen.year, month: gen.month, D, dows, people: cfgPeople, groups, cleanIdx,
@@ -4582,9 +4600,12 @@ function genTableHtml(cfg, sol){
   const faLabel = cfg.people.map((P, i) => genFaLabelDays(sol.offs[i], dows));
   const tNow = new Date();
   const todayIdx = (cfg.year === tNow.getFullYear() && cfg.month === tNow.getMonth()) ? tNow.getDate() - 1 : -1; // coluna do dia de hoje
+  // quantos dias do mês já passaram (ficam mais apagados): mês passado = todos, mês futuro = nenhum
+  const curKey = tNow.getFullYear() * 12 + tNow.getMonth(), cfgKey = cfg.year * 12 + cfg.month;
+  const pastCut = cfgKey < curKey ? D : (cfgKey > curKey ? 0 : todayIdx);
   let head = `<th class="nm">Nome</th>`;
   for(let d = 1; d <= D; d++){
-    head += `<th class="dh ${(dows[d-1] === 0 || dows[d-1] === 6) ? 'wknd' : ''} ${d - 1 === todayIdx ? 'today' : ''} ${(cfg.boost && cfg.boost[d-1]) ? 'boost' : ''}"><span class="dn">${d}</span><span class="dw">${DOW[dows[d-1]].charAt(0)}</span></th>`;
+    head += `<th class="dh ${(dows[d-1] === 0 || dows[d-1] === 6) ? 'wknd' : ''} ${d - 1 < pastCut ? 'past' : ''} ${d - 1 === todayIdx ? 'today' : ''} ${(cfg.boost && cfg.boost[d-1]) ? 'boost' : ''}"><span class="dn">${d}</span><span class="dw">${DOW[dows[d-1]].charAt(0)}</span></th>`;
   }
   head += `<th class="tot">Fol.</th>`;
   let rows = '';
@@ -4603,7 +4624,7 @@ function genTableHtml(cfg, sol){
       const delay = Math.min(i * 24 + d * 7, 600);
       const editable = !P.frozen && !(P.isNew && d < (P.startDay || 0));
       const isSel = !!(gen && gen.sel && gen.sel.sol === sol && gen.sel.p === i && gen.sel.d === d);
-      cells += `<td class="c ${(dows[d] === 0 || dows[d] === 6) ? 'wknd' : ''} ${d === todayIdx ? 'today' : ''} ${(P.isNew && d < (P.startDay || 0)) ? 'pre' : ''}"${editable ? ` data-p="${i}" data-d="${d}"` : ''}>${a[d] ? `<span class="gen-cell ${cls} ${isSel ? 'sel' : ''} ${(P.flex && !P.orig[d]) ? 'chg' : ''}" style="animation-delay:${delay}ms">${isFa ? 'FA' : 'F'}</span>` : ((P.unav && P.unav[d]) ? `<span class="gen-cell unav" title="Indisponível">IN</span>` : genCodeBadge(cfg, i, d))}</td>`;
+      cells += `<td class="c ${(dows[d] === 0 || dows[d] === 6) ? 'wknd' : ''} ${d < pastCut ? 'past' : ''} ${d === todayIdx ? 'today' : ''} ${(P.isNew && d < (P.startDay || 0)) ? 'pre' : ''}"${editable ? ` data-p="${i}" data-d="${d}"` : ''}>${a[d] ? `<span class="gen-cell ${cls} ${isSel ? 'sel' : ''} ${(P.flex && !P.orig[d]) ? 'chg' : ''}" style="animation-delay:${delay}ms">${isFa ? 'FA' : 'F'}</span>` : ((P.unav && P.unav[d]) ? `<span class="gen-cell unav" title="Indisponível">IN</span>` : genCodeBadge(cfg, i, d))}</td>`;
     }
     const fnPerson = (state.people || []).find(x => x.id === P.id);
     const fnDef = fnPerson ? fnById(genGroupOf(fnPerson)) : null;
@@ -4627,7 +4648,7 @@ function genTableHtml(cfg, sol){
       if(P.unav && P.unav[d]) return;
       if(!sol.offs[i][d]) avail++;
     });
-    foot += `<td class="${sol.load[d] > cfg.M ? 'over' : ''} ${d === todayIdx ? 'today' : ''}">${avail}</td>`;
+    foot += `<td class="${sol.load[d] > cfg.M ? 'over' : ''} ${d < pastCut ? 'past' : ''} ${d === todayIdx ? 'today' : ''} ${(dows[d] === 0 || dows[d] === 6) ? 'wknd' : ''}">${avail}</td>`;
   }
   foot += `<td></td></tr>`;
   // linha extra: quantas pessoas da Limpeza estão de folga em cada dia
@@ -4637,8 +4658,8 @@ function genTableHtml(cfg, sol){
     for(let d = 0; d < D; d++){
       const n = cIdx.reduce((acc, i) => acc + ((sol.offs[i][d] || (cfg.people[i].unav && cfg.people[i].unav[d])) ? 1 : 0), 0);
       const avail = cIdx.length - n; // pessoas da Limpeza disponíveis no dia
-      const low = avail < GEN_CLEAN_MIN;
-      foot += `<td class="cl-on ${low ? 'cl-low' : ''} ${d === todayIdx ? 'today' : ''}">${avail}</td>`;
+      const low = avail < genCleanMinFor(cIdx.length);
+      foot += `<td class="cl-on ${low ? 'cl-low' : ''} ${d < pastCut ? 'past' : ''} ${d === todayIdx ? 'today' : ''} ${(dows[d] === 0 || dows[d] === 6) ? 'wknd' : ''}">${avail}</td>`;
     }
     foot += `<td></td></tr>`;
   }
@@ -4846,8 +4867,9 @@ function genMoveProblems(sol, pi, from, to){
   if(cI.includes(pi)){
     const offN = arr => cI.reduce((n, k) => n + (arr[k][to] ? 1 : 0), 0);
     const availAfter = cI.length - offN(offs2), availBefore = cI.length - offN(sol.offs);
-    if(availAfter < GEN_CLEAN_MIN && availAfter < availBefore){
-      problems.push(`Dia ${to + 1}: a Limpeza ficaria com só ${availAfter} disponíveis (mínimo ${GEN_CLEAN_MIN})`);
+    const cmin = genCleanMinFor(cI.length);
+    if(availAfter < cmin && availAfter < availBefore){
+      problems.push(`Dia ${to + 1}: a Limpeza ficaria com só ${availAfter} disponíveis (mínimo ${cmin})`);
     }
   }
   return problems;
@@ -4918,8 +4940,8 @@ function showRegBubble(td){
   b.className = 'shift-bubble reg';
   b.dataset.pid = pid;
   b.innerHTML = reg
-    ? '<span class="sb-reg-l">Matrícula</span><span class="sb-reg">' + genEsc(reg) + '</span><button class="sb-copy" type="button" title="Copiar matrícula" aria-label="Copiar matrícula">' + COPY_ICON + '</button>'
-    : '<span class="sb-reg-l">Sem matrícula cadastrada</span>';
+    ? '<span class="sb-nm">' + genEsc(person.name) + '</span><span class="sb-reg-l">Matrícula</span><span class="sb-reg">' + genEsc(reg) + '</span><button class="sb-copy" type="button" title="Copiar matrícula" aria-label="Copiar matrícula">' + COPY_ICON + '</button>'
+    : '<span class="sb-nm">' + genEsc(person ? person.name : '') + '</span><span class="sb-reg-l">Sem matrícula cadastrada</span>';
   wrap.appendChild(b);
   const btn = b.querySelector('.sb-copy');
   if(btn) btn.addEventListener('click', async (ev) => {
@@ -5046,6 +5068,7 @@ function openFullOverlay(title, tabsHtml, innerHtml){
   f.classList.toggle('force-land', portraitNow);
   if(portraitNow) genTiltStart(); // janela em pé: usa o sensor para saber para que lado deitar
   genFullLayout();
+  setTimeout(() => genScrollToToday(document.getElementById('genFullHost')), 80);
   pushOverlay('genFull');
   requestAnimationFrame(() => f.classList.add('open'));
 }
@@ -5090,6 +5113,16 @@ function schedBuildTable(y, m){
   return { cfg, sol: { offs, load } };
 }
 document.getElementById('calSchedule').addEventListener('click', (e) => { if(!schedEdit.active) showShiftCodeInfo(e); });
+// deixa o dia de hoje visível: rola a tabela até a coluna dele (sobra um dia e meio de passado antes)
+function genScrollToToday(scroller){
+  if(!scroller) return;
+  const th = scroller.querySelector('th.dh.today');
+  if(!th) return;
+  const table = th.closest('table');
+  const nm = scroller.querySelector('th.nm');
+  const x = th.offsetLeft + (table ? table.offsetLeft : 0) - (nm ? nm.offsetWidth : 0) - th.offsetWidth * 1.5;
+  scroller.scrollLeft = Math.max(0, x);
+}
 function renderCalSchedule(){
   const host = document.getElementById('calSchedule');
   if(!host) return;
@@ -5109,6 +5142,7 @@ function renderCalSchedule(){
   }
   host.innerHTML = `<div class="cal-sched-bar"><button class="gen-expand-btn edit" id="calSchedEdit" aria-label="Editar tabela de folgas" title="Editar">Editar</button><button class="gen-expand-btn sq" id="calSchedExpand" aria-label="Expandir tabela de folgas" title="Expandir"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg></button></div>
     <div class="gen-table-wrap noanim">${genTableHtml(t.cfg, t.sol)}</div>${genFnLegendHtml()}`;
+  genScrollToToday(host.querySelector('.gen-table-wrap'));
   document.getElementById('calSchedEdit').addEventListener('click', schedOpenEdit);
   document.getElementById('calSchedExpand').addEventListener('click', () => {
     const y = calYear, m = calMonth;
@@ -5261,8 +5295,11 @@ function schedEditCellClick(e){
     // aviso: a folga deixa a Limpeza abaixo do mínimo do dia? Pergunta antes de confirmar.
     const a = dayAvailability(ds, pid);
     const isClean = person && genGroupOf(person) === 'limpeza';
-    if(isClean && a.clean < GEN_CLEAN_MIN){
-      if(!confirm(`Com a folga de ${nm} em ${dlabel}, ficam só ${a.clean} da Limpeza disponíveis (o mínimo é ${GEN_CLEAN_MIN}). Marcar mesmo assim?`)) return false;
+    const [cy, cm0] = ds.split('-').map(Number);
+    const cleanTotal = rosterPeopleFor(cy, cm0 - 1).filter(x => genGroupOf(x) === 'limpeza').length;
+    const cleanMin = genCleanMinFor(cleanTotal);
+    if(isClean && a.clean < cleanMin){
+      if(!confirm(`Com a folga de ${nm} em ${dlabel}, ficam só ${a.clean} da Limpeza disponíveis (o mínimo é ${cleanMin}). Marcar mesmo assim?`)) return false;
     }
     return true;
   };
