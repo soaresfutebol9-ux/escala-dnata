@@ -1791,12 +1791,12 @@ async function saveState(){
   }
 }
 
-function showToast(msg){
+function showToast(msg, ms){
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(t._timer);
-  t._timer = setTimeout(()=> t.classList.remove('show'), 2200);
+  t._timer = setTimeout(()=> t.classList.remove('show'), ms || 2200);
 }
 
 // ---------- Render root ----------
@@ -3795,6 +3795,11 @@ function genSolveOnce(cfg, rng){
         if(over > 0) c += 3000 * over * over;
         else c += 25 * (-over);
         if(cleanOff[d] === 0) c -= 300; // dia sem folga da Limpeza: prefere preencher a juntar duas no mesmo dia
+        // REGRA PRINCIPAL DA LIMPEZA: os domingos de folga são distribuídos. Cada domingo recebe o domingo
+        // de uma pessoa da Limpeza antes de qualquer domingo receber duas; só junta duas quando há mais gente
+        // da Limpeza que domingos (e aí as restrições de grupo continuam separando quem não pode folgar junto).
+        // Peso alto, mas abaixo do limite por dia (50000) e das restrições de grupo (60000).
+        if(cfg.dows[d] === 0 && !cfg.people[i].flex) c += 12000 * cleanOff[d];
       }
       if(noiseAmp) c += rng() * noiseAmp;
       const Pf = cfg.people[i];
@@ -3851,6 +3856,10 @@ function genSolveOnce(cfg, rng){
       else if(avail > cm) cleanPen += 300 * (avail - cm);
     }
   }
+  let cleanSunPen = 0; // domingos de folga da Limpeza: quanto mais uniforme, menor
+  if(nClean){
+    for(let d = 0; d < D; d++) if(cfg.dows[d] === 0) cleanSunPen += 8000 * cleanOff[d] * cleanOff[d];
+  }
   let boostPen = 0;
   if(cfg.boost){
     for(let d = 0; d < D; d++) if(cfg.boost[d]) boostPen += 300 * rampOff[d] + 30000 * Math.max(0, rampOff[d] - cfg.boostMax[d]);
@@ -3875,7 +3884,7 @@ function genSolveOnce(cfg, rng){
     }
     coverPen += 150 * run * run;
   });
-  return { offs, issues, clash, load: Array.from(load), cleanOff: Array.from(cleanOff), score: issues.length * 100000 + clash * 20000 + balance + cleanPen + coverPen + boostPen + movePen };
+  return { offs, issues, clash, load: Array.from(load), cleanOff: Array.from(cleanOff), score: issues.length * 100000 + clash * 20000 + balance + cleanPen + cleanSunPen + coverPen + boostPen + movePen };
 }
 
 function genDiffCount(a, b){
@@ -6691,6 +6700,24 @@ loadState();
     };
     if(mq.addEventListener) mq.addEventListener('change', onChange); else if(mq.addListener) mq.addListener(onChange);
   }catch(e){}
+})();
+
+// ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
+// APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
+// Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
+const APP_BUILD = '20261210-222858';
+(function(){
+  let last = null;
+  try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
+  if(last !== APP_BUILD){
+    try{ localStorage.setItem('escala-app-build', APP_BUILD); }catch(e){}
+    window.addEventListener('load', () => {
+      setTimeout(() => {
+        const hora = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        showToast(`Atualização concluída às ${hora}`, 4500);
+      }, 700);
+    });
+  }
 })();
 
 if('serviceWorker' in navigator){
