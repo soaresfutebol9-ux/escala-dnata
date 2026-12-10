@@ -1175,14 +1175,10 @@
   .gen-full{
     position:fixed; inset:0; z-index:80; background:var(--bg); overflow:hidden;
     touch-action:none; overscroll-behavior:none; /* a tela expandida não rola/gira em nenhuma direção por conta própria */
-    opacity:0; visibility:hidden; transform:translate3d(0,14px,0);
-    /* FECHAR: mais calmo, curva simétrica */
-    transition:opacity .34s ease-in-out, transform .4s cubic-bezier(.45,.05,.25,1), visibility 0s linear .4s;
-    will-change: opacity, transform; backface-visibility:hidden;
+    /* abre e fecha na hora, tela sólida: sem transparência, sem ver a tela de trás durante a troca */
+    visibility:hidden;
   }
-  /* ABRIR: rápido e fluido, começa na hora e desacelera no fim */
-  .gen-full.open{ opacity:1; visibility:visible; transform:translate3d(0,0,0);
-    transition:opacity .16s ease-out, transform .26s cubic-bezier(.22,.9,.3,1), visibility 0s linear 0s; }
+  .gen-full.open{ visibility:visible; }
   .gen-full-inner{
     position:absolute; inset:0; display:flex; flex-direction:column;
     padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
@@ -5325,6 +5321,8 @@ function genOpenFull(){
 function openFullOverlay(title, tabsHtml, innerHtml){
   const f = document.getElementById('genFull');
   if(f.classList.contains('open')) return;
+  clearTimeout(genFullCloseTimer);
+  if(!schedEdit.active) f.classList.remove('editing', 'coding');
   document.getElementById('genFullTitle').textContent = title;
   document.getElementById('genFullTabs').innerHTML = tabsHtml;
   document.getElementById('genFullHost').innerHTML = innerHtml;
@@ -5340,6 +5338,7 @@ function openFullOverlay(title, tabsHtml, innerHtml){
   pushOverlay('genFull');
   requestAnimationFrame(() => f.classList.add('open'));
 }
+let genFullCloseTimer = 0;
 function genFullClose(){
   const f = document.getElementById('genFull');
   if(!f) return;
@@ -5347,10 +5346,16 @@ function genFullClose(){
   genEditMsg('');
   const wasEditing = schedEdit.active;
   if(wasEditing){ schedEdit.active = false; schedEdit.undo = []; }
-  f.classList.remove('open', 'force-land', 'ccw', 'editing', 'coding');
+  f.classList.remove('open');
   f.setAttribute('aria-hidden', 'true');
   genTiltStop();
-  genFullLayout();
+  // só desfaz a orientação deitada e o modo de edição depois que o fade termina, para a tela não "pular" ao fechar
+  clearTimeout(genFullCloseTimer);
+  genFullCloseTimer = setTimeout(() => {
+    if(f.classList.contains('open')) return;
+    f.classList.remove('force-land', 'ccw', 'editing', 'coding');
+    genFullLayout();
+  }, 60);
   if(wasEditing){ try{ renderCalendar(); renderCalSchedule(); }catch(err){ console.error(err); } } // mostra na tela principal o que foi editado
 }
 registerOverlay('genFull', genFullClose);
