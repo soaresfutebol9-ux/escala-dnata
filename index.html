@@ -120,9 +120,9 @@
     color-scheme: light;
   }
 
-  /* troca de tema suave: só durante a troca (não deixa transições fixas atrapalhando as outras animações) */
-  html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *::after{
-    transition: background-color .28s ease, color .28s ease, border-color .28s ease, box-shadow .28s ease, fill .28s ease, stroke .28s ease !important;
+  /* troca de tema instantânea: durante a troca nenhum elemento anima cor, então a tela toda muda de uma vez, sem atraso */
+  html.theme-instant, html.theme-instant *, html.theme-instant *::before, html.theme-instant *::after{
+    transition: none !important;
   }
 
   *{ box-sizing: border-box; margin:0; padding:0; }
@@ -6672,13 +6672,18 @@ loadState();
   const btn = document.getElementById('themeToggle');
   const meta = document.getElementById('metaThemeColor');
   const current = () => root.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-  function paint(t, animate){
-    if(animate){
-      root.classList.add('theme-anim');
+  function paint(t, instant){
+    if(instant){
+      // desliga as transições só durante a troca, aplica o tema e religa depois que a tela já desenhou
+      root.classList.add('theme-instant');
+      root.setAttribute('data-theme', t);
+      void root.offsetWidth; // força a aplicação do tema agora, ainda sem transições
       clearTimeout(paint._t);
-      paint._t = setTimeout(() => root.classList.remove('theme-anim'), 380);
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-instant')));
+      paint._t = setTimeout(() => root.classList.remove('theme-instant'), 400); // garantia
+    }else{
+      root.setAttribute('data-theme', t);
     }
-    root.setAttribute('data-theme', t);
     if(meta) meta.setAttribute('content', t === 'light' ? '#F6F7F9' : '#0F1720');
     if(btn){
       btn.setAttribute('aria-label', t === 'light' ? 'Mudar para o tema escuro' : 'Mudar para o tema claro');
@@ -6705,7 +6710,7 @@ loadState();
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261210-222858';
+const APP_BUILD = '20261210-224039';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
