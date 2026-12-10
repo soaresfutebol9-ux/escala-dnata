@@ -5,7 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="format-detection" content="telephone=no">
 <title>Escala — Operações de Pátio</title>
-<meta name="theme-color" content="#0F1720">
+<meta name="theme-color" content="#0F1720" id="metaThemeColor">
+<meta name="color-scheme" content="dark light">
+<script>
+/* Tema: lê a escolha salva (ou o tema do aparelho) e aplica antes de desenhar a tela, para não piscar. */
+(function(){
+  var t = null;
+  try{ t = localStorage.getItem('escala-theme'); }catch(e){}
+  if(t !== 'light' && t !== 'dark'){
+    t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+  }
+  document.documentElement.setAttribute('data-theme', t);
+  var m = document.getElementById('metaThemeColor');
+  if(m) m.setAttribute('content', t === 'light' ? '#F6F7F9' : '#0F1720');
+})();
+</script>
 <meta name="description" content="Escala de equipe de Operações de Pátio">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png?v=2">
@@ -41,6 +55,74 @@
     --c-folga: #64748B;
     --c-falta: #F87171;
     --c-desejada: #38BDF8;
+
+    /* cores de texto/realce que precisam mudar com o tema */
+    --amber: #FBBF24;
+    --violet: #A78BFA;
+    --green: #34D399;
+    --blue: #60A5FA;
+    --hair: rgba(255,255,255,0.09);      /* linhas finas entre dias */
+    --hair-2: rgba(255,255,255,0.12);    /* linhas entre pessoas */
+    --hair-3: rgba(255,255,255,0.16);
+    --hatch-a: rgba(255,255,255,0.04);
+    --hatch-b: rgba(255,255,255,0.14);
+    --tint: rgba(255,255,255,0.06);      /* fundo de botõezinhos */
+    --overlay: rgba(6,10,15,0.6);
+    --shadow: rgba(0,0,0,0.4);
+    --wk-td: rgba(255,107,53,0.06);
+    --wk-th: rgba(255,107,53,0.14);
+    --wk-edge: rgba(255,107,53,0.32);
+    --border-strong: #3a4656;
+    color-scheme: dark;
+  }
+
+  /* ===== TEMA CLARO (predominantemente branco) ===== */
+  :root[data-theme="light"]{
+    --bg: #F6F7F9;
+    --surface: #FFFFFF;
+    --surface-2: #F1F3F6;
+    --surface-3: #E8ECF1;
+    --border: #DEE3E9;
+    --border-strong: #C5CDD7;
+    --text: #0F1720;
+    --text-dim: #566273;
+    --text-faint: #8794A3;
+    --accent: #E85A24;
+    --accent-dim: #B8431A;
+
+    --c-porao: #4F6FEF;
+    --c-limpeza: #0D9488;
+    --c-operador: #D99A00;
+    --c-triagem: #8B5CF6;
+    --c-lider: #E85A24;
+    --c-hoje: #C48A00;
+
+    --c-disponivel: #059669;
+    --c-folga: #64748B;
+    --c-falta: #DC2626;
+    --c-desejada: #38BDF8;
+
+    --amber: #B45309;
+    --violet: #7C3AED;
+    --green: #047857;
+    --blue: #2563EB;
+    --hair: rgba(15,23,32,0.10);
+    --hair-2: rgba(15,23,32,0.14);
+    --hair-3: rgba(15,23,32,0.20);
+    --hatch-a: rgba(15,23,32,0.04);
+    --hatch-b: rgba(15,23,32,0.12);
+    --tint: rgba(15,23,32,0.05);
+    --overlay: rgba(15,23,32,0.45);
+    --shadow: rgba(15,23,32,0.18);
+    --wk-td: rgba(255,107,53,0.05);
+    --wk-th: rgba(255,107,53,0.10);
+    --wk-edge: rgba(232,90,36,0.35);
+    color-scheme: light;
+  }
+
+  /* troca de tema suave: só durante a troca (não deixa transições fixas atrapalhando as outras animações) */
+  html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *::after{
+    transition: background-color .28s ease, color .28s ease, border-color .28s ease, box-shadow .28s ease, fill .28s ease, stroke .28s ease !important;
   }
 
   *{ box-sizing: border-box; margin:0; padding:0; }
@@ -84,6 +166,20 @@
     max-width: 960px;
     margin: 0 auto;
   }
+  header.app-header{ display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .theme-toggle{
+    width: 44px; height: 44px; border-radius: 12px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border); cursor: pointer;
+    position: relative; overflow: hidden; padding: 0;
+  }
+  .theme-toggle:active{ transform: scale(.94); }
+  .theme-toggle svg{ position: absolute; transition: transform .45s cubic-bezier(.32,.72,0,1), opacity .3s ease; }
+  /* no tema escuro mostra o sol (para ir ao claro); no claro mostra a lua */
+  :root[data-theme="dark"] .theme-toggle .ico-sun{ opacity: 1; transform: rotate(0) scale(1); }
+  :root[data-theme="dark"] .theme-toggle .ico-moon{ opacity: 0; transform: rotate(-90deg) scale(.4); }
+  :root[data-theme="light"] .theme-toggle .ico-moon{ opacity: 1; transform: rotate(0) scale(1); }
+  :root[data-theme="light"] .theme-toggle .ico-sun{ opacity: 0; transform: rotate(90deg) scale(.4); }
 
   header .eyebrow{
     color: var(--accent);
@@ -200,7 +296,7 @@
   /* --- Day panel (sheet) --- */
   .overlay{
     position: fixed; inset: 0;
-    background: rgba(6,10,15,0.6);
+    background: var(--overlay);
     backdrop-filter: blur(2px);
     display: none;
     align-items: flex-end;
@@ -284,7 +380,7 @@
   .team-card .person-reg{ font-size: 15px; font-weight: 600; color: var(--text-dim); letter-spacing: 0.3px; }
   .team-card .copy-reg-btn{ width: 32px; height: 32px; font-size: 16px; border-radius: 8px; }
   .copy-reg-btn{
-    background: rgba(255,255,255,0.06);
+    background: var(--tint);
     border: 1px solid var(--border);
     border-radius: 6px;
     width: 22px; height: 22px;
@@ -330,13 +426,13 @@
   }
   .shift-tabs{ display:flex; gap:8px; margin-bottom:12px; }
   .shift-tabs button{ flex:1; }
-  .shift-tabs button.on{ border-color: #A78BFA; color: #A78BFA; background: rgba(167,139,250,0.15); }
+  .shift-tabs button.on{ border-color: var(--violet); color: var(--violet); background: rgba(167,139,250,0.15); }
   .shift-grid{ display:grid; grid-template-columns: repeat(5, 1fr); gap:8px; max-height:40vh; overflow-y:auto; }
   .shift-grid button{
     background: var(--surface-3); border:1px solid var(--border); color: var(--text);
     font-size: 14px; font-weight: 700; padding: 10px 0; border-radius: 8px; cursor:pointer;
   }
-  .shift-grid button.on{ background:#A78BFA; border-color:#A78BFA; color:#0F1720; }
+  .shift-grid button.on{ background:var(--violet); border-color:var(--violet); color:#fff; }
 
   .roster-toggle{
     background: var(--surface-3);
@@ -430,10 +526,11 @@
   .team-group .tg-inner{ overflow: hidden; min-height: 0; opacity: 0; transform: translateY(-8px);
     transition: opacity .28s ease, transform .46s cubic-bezier(.32,.72,0,1); }
   .team-group.open .tg-inner{ opacity: 1; transform: none; transition-delay: .06s, 0s; }
-  .team-group .tg-pad{ padding-top: 8px; }
+  .team-group .tg-pad{ padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+  .team-group .tg-pad .team-card{ margin: 0; }
   .team-group-body .team-card:last-child{ margin-bottom: 0; }
   .team-group-head{ transition: background .2s ease, border-color .2s ease; }
-  .team-group.open .team-group-head{ border-color: var(--border-strong, #3a4656); }
+  .team-group.open .team-group-head{ border-color: var(--border-strong); }
   .team-group .tg-chev{ transition: transform .46s cubic-bezier(.32,.72,0,1); }
   @media (prefers-reduced-motion: reduce){
     .team-group-body, .team-group .tg-inner, .team-group .tg-chev{ transition: none; }
@@ -505,7 +602,7 @@
   /* --- Modal (add/edit person, off-days editor) --- */
   .modal-overlay{
     position: fixed; inset: 0;
-    background: rgba(6,10,15,0.65);
+    background: var(--overlay);
     backdrop-filter: blur(2px);
     display: none;
     align-items: center;
@@ -653,7 +750,7 @@
     pointer-events: none;
     transition: all 0.25s ease;
     z-index: 100;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    box-shadow: 0 8px 24px var(--shadow);
   }
   .toast.show{ opacity: 1; transform: translateX(-50%) translateY(0); }
 
@@ -715,7 +812,11 @@
   @keyframes genInFwd{ from{ opacity: 0; transform: translateX(26px); } to{ opacity: 1; transform: none; } }
   @keyframes genInBack{ from{ opacity: 0; transform: translateX(-26px); } to{ opacity: 1; transform: none; } }
 
+  .gen-foot-prog{ flex: 1 1 100%; display: flex; align-items: center; gap: 10px; font-size: 11.5px; font-weight: 600; color: var(--text-dim); margin-bottom: 2px; }
+  .gen-foot-prog .bar{ flex: 1; height: 4px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+  .gen-foot-prog .bar i{ display: block; height: 100%; border-radius: 4px; background: var(--accent); transition: width .5s cubic-bezier(.32,.72,0,1); }
   .gen-foot{
+    flex-wrap: wrap;
     display: flex; gap: 8px;
     padding: 14px 20px calc(14px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--border);
@@ -738,6 +839,7 @@
     outline: none;
   }
   .gen-select:focus{ border-color: var(--accent); }
+  .gen-year-select{ width: 100px; flex: none; }
   .gen-year-input{
     width: 92px;
     background: var(--surface-2); color: var(--text);
@@ -872,7 +974,7 @@
   }
   .gen-x:hover{ color: var(--c-falta); }
   .gen-warn-note{
-    font-size: 12px; font-weight: 600; color: #FBBF24;
+    font-size: 12px; font-weight: 600; color: var(--amber);
     background: rgba(251,191,36,0.10); border: 1px solid rgba(251,191,36,0.3);
     border-radius: 10px; padding: 8px 10px; margin: -2px 0 8px; line-height: 1.4;
   }
@@ -937,7 +1039,7 @@
   .gen-verdict .vtitle{ font-size: 14px; font-weight: 700; }
   .gen-verdict .vlist{ margin-top: 6px; font-size: 12.5px; color: var(--text-dim); line-height: 1.5; }
   .gen-verdict .vlist div{ padding-left: 12px; position: relative; }
-  .gen-verdict .vlist div::before{ content: '•'; position: absolute; left: 0; color: #FBBF24; }
+  .gen-verdict .vlist div::before{ content: '•'; position: absolute; left: 0; color: var(--amber); }
 
   .gen-table-wrap{
     overflow-x: auto;
@@ -967,10 +1069,10 @@
   .gen-table th.dh{ font-weight: 600; color: var(--text-dim); padding: 6px 0; min-width: 26px; background: var(--surface-2); }
   .gen-table th.dh .dn{ display: block; font-family: 'Space Grotesk', sans-serif; font-size: 12px; color: var(--text); }
   .gen-table th.dh .dw{ display: block; font-size: 9.5px; text-transform: uppercase; }
-  .gen-table th.dh.wknd{ background: rgba(255,107,53,0.14); }
+  .gen-table th.dh.wknd{ background: var(--wk-th); }
   .gen-table th.nm{ background: var(--surface-2); }
   .gen-table td.c{ height: 30px; min-width: 26px; }
-  .gen-table td.c.wknd{ background: rgba(255,107,53,0.06); }
+  .gen-table td.c.wknd{ background: var(--wk-td); }
   .gen-table td.tot{ min-width: 34px; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 12px; padding: 0 6px; }
   .gen-table th.tot{ min-width: 34px; background: var(--surface-2); font-size: 10px; color: var(--text-dim); padding: 6px 4px; }
   .gen-table td.tot.bad{ color: var(--c-falta); }
@@ -982,13 +1084,13 @@
   }
   .gen-cell.req{ background: var(--c-desejada); color: #0F1720; }
   .gen-cell.fa{ background: var(--accent); color: #0F1720; }
-  .gen-cell.sel{ outline: 2px solid #fff; outline-offset: 1px; }
-  .gen-cell.chg{ outline: 2px dashed #FBBF24; outline-offset: 1px; }
+  .gen-cell.sel{ outline: 2px solid var(--text); outline-offset: 1px; }
+  .gen-cell.chg{ outline: 2px dashed var(--amber); outline-offset: 1px; }
   .gen-cell.unav{ background: repeating-linear-gradient(135deg, #7F1D1D 0 4px, #991B1B 4px 8px); color: #FECACA; font-size: 9.5px; }
   .gen-full-host .gen-table td.c[data-p]{ cursor: pointer; }
   .gen-full-msg{
     display:none; flex-shrink:0; margin:0 14px 8px; padding:8px 10px; font-size:12.5px; font-weight:600; line-height:1.4;
-    color:#F87171; background:rgba(248,113,113,.10); border:1px solid rgba(248,113,113,.4); border-radius:10px;
+    color:var(--c-falta); background:rgba(248,113,113,.10); border:1px solid rgba(248,113,113,.4); border-radius:10px;
   }
   .gen-full-msg.show{ display:block; }
   @keyframes genCellIn{ from{ opacity: 0; transform: scale(0.4); } to{ opacity: 1; transform: none; } }
@@ -1001,8 +1103,8 @@
   /* coluna do dia de hoje */
   .gen-table td.c.today{ background: rgba(255,214,10,0.10); box-shadow: inset 1px 0 0 rgba(255,214,10,0.45), inset -1px 0 0 rgba(255,214,10,0.45); }
   .gen-table th.dh.boost{ background: rgba(96,165,250,0.22); }
-  .gen-table th.dh.boost .dn{ color: #60A5FA; }
-  .gen-cal.boost button.on{ background: #60A5FA; border-color: #60A5FA; color: #0F1720; }
+  .gen-table th.dh.boost .dn{ color: var(--blue); }
+  .gen-cal.boost button.on{ background: var(--blue); border-color: var(--blue); color: #fff; }
   .gen-table th.dh.today{ background: rgba(255,214,10,0.20); box-shadow: inset 0 2px 0 var(--c-hoje); }
   .gen-table th.dh.today .dn{ color: var(--c-hoje); }
   .gen-table tr.foot td.today{ background: rgba(255,214,10,0.14); box-shadow: inset 1px 0 0 rgba(255,214,10,0.45), inset -1px 0 0 rgba(255,214,10,0.45); }
@@ -1039,7 +1141,7 @@
   .gen-full.editing .gen-full-host{ border-color:var(--accent); box-shadow:0 0 0 1px rgba(255,107,53,.35), 0 0 24px rgba(255,107,53,.12); }
   .gen-full.editing .gen-table td.c[data-p]{
     cursor:pointer; -webkit-tap-highlight-color:transparent;
-    background-image:radial-gradient(circle, rgba(255,255,255,.16) 1.5px, transparent 2.2px);
+    background-image:radial-gradient(circle, var(--hair-3) 1.5px, transparent 2.2px);
     background-repeat:no-repeat; background-position:center;
   }
   .gen-full.editing .gen-table td.c[data-p]:active{ background-color:rgba(255,107,53,.18); }
@@ -1050,7 +1152,7 @@
   .gen-edit-hint{ padding:10px 12px 0; font-size:12px; line-height:1.45; color:var(--text-dim); }
   .gen-edit-hint b{ color:var(--text); }
   .gen-opt-tab:disabled{ opacity:.4; cursor:not-allowed; }
-  .gen-full-msg.ok{ color:#34D399; background:rgba(52,211,153,.10); border-color:rgba(52,211,153,.4); }
+  .gen-full-msg.ok{ color:var(--green); background:rgba(52,211,153,.10); border-color:rgba(52,211,153,.4); }
   .gen-expand-btn:hover{ border-color:var(--accent); }
   .gen-expand-btn:active{ transform:scale(.95); }
   .gen-opt-note{ font-size:12px; color:var(--text-faint); margin:-2px 0 10px; line-height:1.4; }
@@ -1094,7 +1196,7 @@
     font-family:'Inter',sans-serif; font-size:12.5px; font-weight:700; padding:5px 8px; line-height:1.15; text-align:center; cursor:pointer;
   }
   .gen-code-chip small{ display:block; font-size:9px; font-weight:500; color:var(--text-dim); margin-top:1px; }
-  .gen-code-chip.a{ color:#FBBF24; } .gen-code-chip.b{ color:#A78BFA; } .gen-code-chip.clr{ color:var(--c-falta); }
+  .gen-code-chip.a{ color:var(--amber); } .gen-code-chip.b{ color:var(--violet); } .gen-code-chip.clr{ color:var(--c-falta); }
   .gen-code-chip.on{ background:rgba(255,107,53,.16); border-color:var(--accent); }
   .gen-code-sep{ flex:0 0 1px; background:var(--border); margin:2px 2px; }
   .gen-table-wrap{ position:relative; }
@@ -1102,7 +1204,7 @@
   .shift-bubble{
     position:absolute; z-index:20; display:flex; align-items:center; gap:8px; white-space:nowrap;
     padding:7px 11px; border-radius:10px; background:var(--surface-3); border:1px solid var(--border);
-    box-shadow:0 6px 18px rgba(0,0,0,.45); font-size:12.5px; line-height:1;
+    box-shadow:0 6px 18px var(--shadow); font-size:12.5px; line-height:1;
     opacity:0; transform:translateY(4px) scale(.96); transition:opacity .14s ease, transform .14s ease;
     pointer-events:none;
   }
@@ -1117,7 +1219,7 @@
   }
   .shift-bubble.below::after{ bottom:auto; top:-5px; transform:rotate(225deg); }
   .shift-bubble .sb-code{ font-weight:800; font-family:'Space Grotesk',sans-serif; }
-  .shift-bubble.a .sb-code{ color:#FBBF24; } .shift-bubble.b .sb-code{ color:#A78BFA; }
+  .shift-bubble.a .sb-code{ color:var(--amber); } .shift-bubble.b .sb-code{ color:var(--violet); }
   .shift-bubble.reg{ pointer-events:auto; gap:8px 10px; padding:8px 8px 8px 12px; flex-wrap:wrap; width:max-content; min-width:210px; max-width:280px; }
   .shift-bubble.reg .sb-copy{ margin-left:auto; }
   .shift-bubble .sb-nm{ font-weight:700; color:var(--text); flex-basis:100%; white-space:normal; }
@@ -1125,11 +1227,11 @@
   .shift-bubble .sb-reg{ font-weight:800; font-family:'Space Grotesk',sans-serif; color:var(--text); letter-spacing:.3px; }
   .shift-bubble .sb-copy{ width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px; border:1px solid var(--border); background:var(--surface-2,#1a2430); color:var(--text); cursor:pointer; padding:0; }
   .shift-bubble .sb-copy:active{ transform:scale(.92); }
-  .shift-bubble .sb-copy.ok{ color:#34D399; border-color:#34D399; }
+  .shift-bubble .sb-copy.ok{ color:var(--green); border-color:var(--green); }
   .shift-bubble .sb-time{ font-weight:600; color:var(--text); }
   .gen-code{ cursor:pointer; display:inline-block; min-width:20px; padding:1px 3px; border-radius:5px; font-size:9.5px; font-weight:700; line-height:1.3; }
-  .gen-code.a{ background:rgba(251,191,36,.18); color:#FBBF24; }
-  .gen-code.b{ background:rgba(167,139,250,.22); color:#A78BFA; }
+  .gen-code.a{ background:rgba(251,191,36,.18); color:var(--amber); }
+  .gen-code.b{ background:rgba(167,139,250,.22); color:var(--violet); }
   .gen-full.force-land.ccw .gen-full-inner{ top:100%; left:0; transform-origin:0 0; transform:rotate(-90deg); }
   .gen-full-bar{
     display:flex; align-items:center; gap:10px; flex-shrink:0;
@@ -1137,7 +1239,7 @@
   }
   .gen-full-title{ font-family:'Space Grotesk',sans-serif; font-size:15px; font-weight:700; white-space:nowrap; }
   .gen-full-hint{
-    flex-shrink:0; margin:0 14px; font-size:12.5px; font-weight:600; color:#FBBF24; text-align:center;
+    flex-shrink:0; margin:0 14px; font-size:12.5px; font-weight:600; color:var(--amber); text-align:center;
     background:rgba(251,191,36,.10); border:1px solid rgba(251,191,36,.3); border-radius:10px;
     overflow:hidden; max-height:40px; padding:8px 10px; opacity:1; margin-bottom:8px;
     transition:max-height .3s ease, opacity .3s ease, padding .3s ease, margin .3s ease, border-width .3s ease;
@@ -1170,19 +1272,19 @@
   .gen-choice .cd{ font-size:12.5px; color:var(--text-dim); margin-top:4px; line-height:1.45; }
   .gen-table tr.frz td:not(.nm){ opacity:.55; }
   .gen-table tr.newp td.nm{ color:var(--accent); }
-  .gen-table td.c.pre{ background:repeating-linear-gradient(45deg, rgba(255,255,255,.04) 0 4px, rgba(255,255,255,.14) 4px 8px); position:relative; }
+  .gen-table td.c.pre{ background:repeating-linear-gradient(45deg, var(--hatch-a) 0 4px, var(--hatch-b) 4px 8px); position:relative; }
   /* dias que já passaram ficam mais apagados */
   .gen-table th.dh.past, .gen-table td.c.past, .gen-table tr.foot td.past{ opacity: 0.4; }
   /* linhas entre os dias e fim de semana bem visível */
-  .gen-table th.dh, .gen-table td.c, .gen-table tr.foot td:not(.nm){ border-left: 1px solid rgba(255,255,255,0.09); }
-  .gen-table th, .gen-table td{ border-bottom-color: rgba(255,255,255,0.12); }
+  .gen-table th.dh, .gen-table td.c, .gen-table tr.foot td:not(.nm){ border-left: 1px solid var(--hair); }
+  .gen-table th, .gen-table td{ border-bottom-color: var(--hair-2); }
   .gen-table th.dh.wknd, .gen-table td.c.wknd, .gen-table tr.foot td.wknd{
     background-image: linear-gradient(rgba(255,107,53,0.05), rgba(255,107,53,0.05));
   }
   .gen-table th.dh.wknd{ background-image: linear-gradient(rgba(255,107,53,0.07), rgba(255,107,53,0.07)); }
-  .gen-table th.dh.wknd .dn, .gen-table th.dh.wknd .dw{ color: #E9A07F; }
+  .gen-table th.dh.wknd .dn, .gen-table th.dh.wknd .dw{ color: var(--accent); opacity:.85; }
   .gen-table :is(th, td).wknd + :is(th, td):not(.wknd),
-  .gen-table :is(th, td):not(.wknd) + :is(th, td).wknd{ border-left: 2px solid rgba(255,107,53,0.32); }
+  .gen-table :is(th, td):not(.wknd) + :is(th, td).wknd{ border-left: 2px solid var(--wk-edge); }
   .gen-table td.c.pre::after{ content:'–'; color:var(--text-faint); opacity:.7; font-size:12px; }
   .gen-newtag{ font-size:9px; font-weight:700; background:var(--accent); color:#0F1720; border-radius:5px; padding:1px 4px; margin-left:5px; vertical-align:middle; }
   @media (prefers-reduced-motion: reduce){
@@ -1206,8 +1308,12 @@
 </head>
 <body>
 
-<header>
+<header class="app-header">
   <h1>ESCALA</h1>
+  <button id="themeToggle" class="theme-toggle" type="button" aria-label="Mudar para o tema claro" title="Tema claro/escuro">
+    <svg class="ico-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    <svg class="ico-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+  </button>
 </header>
 
 <nav class="tabs">
@@ -3025,7 +3131,7 @@ function renderImportMatchedList(){
     }
     const codeDays = Object.keys(m.codes || {}).map(Number).filter(d => d >= 1 && d <= daysInMonth && !days.includes(d)).sort((a,b)=>a-b);
     if(codeDays.length && !editing){
-      body += `<div class="imp-chips">${codeDays.map(d => `<span class="imp-chip" style="background:rgba(167,139,250,0.18); color:#A78BFA;">${d} · ${m.codes[d]}</span>`).join('')}</div><span class="status-tag" style="color:#A78BFA;">${codeDays.length} código${codeDays.length > 1 ? 's' : ''} de turno</span>`;
+      body += `<div class="imp-chips">${codeDays.map(d => `<span class="imp-chip" style="background:rgba(167,139,250,0.18); color:var(--violet);">${d} · ${m.codes[d]}</span>`).join('')}</div><span class="status-tag" style="color:#A78BFA;">${codeDays.length} código${codeDays.length > 1 ? 's' : ''} de turno</span>`;
     }
     const rosterNote = (!inRoster && (days.length || codeDays.length) && !editing)
       ? `<span class="status-tag" style="color:var(--c-desejada);">Entra na escala do mês</span>` : '';
@@ -4124,6 +4230,7 @@ function genClearDraft(){
 function genRestoreDraft(d){
   const ids = new Set(state.people.map(p => p.id));
   gen.year = d.year; gen.month = d.month;
+  genClampToCurrentMonth(); // rascunho antigo de um mês que já passou volta para o mês atual
   gen.selected = new Set((d.selected || []).filter(id => ids.has(id)));
   gen.requests = {};
   Object.keys(d.requests || {}).forEach(pid => {
@@ -4432,16 +4539,40 @@ function genRenderFooter(){
       h = `<button class="btn-secondary" data-nav="adjust">‹ Ajustar</button>`;
     }
   }
-  foot.innerHTML = h;
+  // barra de progresso fixa junto dos botões: "Passo 2 de 6"
+  let prog = '';
+  if(gen.mode !== 'choose'){
+    const total = ap ? 3 : GEN_STEPS.length, cur = Math.min(gen.step + 1, total);
+    prog = `<div class="gen-foot-prog" aria-hidden="true"><span>Passo ${cur} de ${total}</span><div class="bar"><i style="width:${Math.round(cur / total * 100)}%"></i></div></div>`;
+  }
+  foot.innerHTML = prog + h;
 }
 
+// Meses que já passaram não podem mais ser escolhidos no gerador: o mínimo é o mês atual.
+function genMonthPassed(y, m){
+  const n = new Date();
+  return y < n.getFullYear() || (y === n.getFullYear() && m < n.getMonth());
+}
+function genClampToCurrentMonth(){
+  if(gen && genMonthPassed(gen.year, gen.month)){
+    const n = new Date();
+    gen.year = n.getFullYear(); gen.month = n.getMonth();
+    return true;
+  }
+  return false;
+}
 // Passo 1 — mês e pessoas
 function genStep0(){
-  const monthOpts = MONTHS.map((m, i) => `<option value="${i}" ${i === gen.month ? 'selected' : ''}>${capFirst(m)}</option>`).join('');
-  let html = `<p class="gen-lead">Escolha o mês e <b>quem vai entrar</b> na escala automática. Toque no nome para marcar ou desmarcar.</p>
+  genClampToCurrentMonth();
+  const nowY = new Date().getFullYear();
+  const yearOpts = [];
+  for(let y = nowY; y <= nowY + 3; y++) yearOpts.push(y);
+  if(!yearOpts.includes(gen.year)) yearOpts.push(gen.year);
+  const monthOpts = MONTHS.map((m, i) => `<option value="${i}" ${i === gen.month ? 'selected' : ''} ${genMonthPassed(gen.year, i) ? 'disabled' : ''}>${capFirst(m)}</option>`).join('');
+  let html = `<p class="gen-lead">Escolha o mês e <b>quem vai entrar</b> na escala automática. Toque no nome para marcar ou desmarcar. Meses que já passaram não aparecem para escolha.</p>
     <div class="gen-month-row">
       <select class="gen-select" id="genMonth">${monthOpts}</select>
-      <input type="number" class="gen-year-input" id="genYear" value="${gen.year}">
+      <select class="gen-select gen-year-select" id="genYear">${yearOpts.map(y => `<option value="${y}" ${y === gen.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
     </div>`;
   const groups = {};
   sortPeople(state.people).forEach(p => { const g = genGroupOf(p); (groups[g] = groups[g] || []).push(p); });
@@ -4603,7 +4734,7 @@ function genBoostSumHtml(){
     const who = Object.keys(gen.requests).filter(pid => gen.selected.has(pid) && ramp.has(pid) && gen.requests[pid].has(day));
     if(who.length > maxOff) over.push(`dia ${day}: ${who.length} pedido${who.length > 1 ? 's' : ''} de folga, teto de ${maxOff}`);
   });
-  if(over.length) t += `<br><span style="color:#FBBF24;">Pedidos de folga acima do teto (serão mantidos): ${over.join('; ')}.</span>`;
+  if(over.length) t += `<br><span style="color:var(--amber);">Pedidos de folga acima do teto (serão mantidos): ${over.join('; ')}.</span>`;
   return t;
 }
 function genStepBoost(){
@@ -4787,7 +4918,7 @@ function genOptionInner(i, noAnim){
       if(rem.length || add.length) moved.push({ name: P.name, rem, add });
     });
     meta = moved.length
-      ? `<div class="gen-opt-meta" style="color:#FBBF24;"><b>Para encaixar, ${moved.length} pessoa${moved.length > 1 ? 's' : ''} que já estava${moved.length > 1 ? 'm' : ''} na escala precisa${moved.length > 1 ? 'm' : ''} mudar folga</b> (marcadas com borda tracejada na tabela):</div>` +
+      ? `<div class="gen-opt-meta" style="color:var(--amber);"><b>Para encaixar, ${moved.length} pessoa${moved.length > 1 ? 's' : ''} que já estava${moved.length > 1 ? 'm' : ''} na escala precisa${moved.length > 1 ? 'm' : ''} mudar folga</b> (marcadas com borda tracejada na tabela):</div>` +
         moved.map(m => `<div class="gen-opt-meta"><b>${genEsc(m.name)}</b>: ${m.rem.map((r, j) => m.add[j] ? `a folga do dia ${r} passa para o dia ${m.add[j]}` : `tira a folga do dia ${r}`).join('; ')}</div>`).join('')
       : `<div class="gen-opt-meta">As folgas de quem já estava na escala foram mantidas.</div>`;
     cfg.people.forEach((P, k) => {
@@ -4815,7 +4946,7 @@ function genOptionInner(i, noAnim){
     }
     const anyNew = cfg.people.some(Q => Q.isNew);
     if(anyNew){
-      meta += `<div class="gen-opt-meta" style="color:${bad.length ? '#FBBF24' : '#60A5FA'};">Indisponibilidades: ${bad.length ? `sem novato para cobrir os dias ${bad.join(', ')}` : 'todos os dias com indisponível têm novato cobrindo'}</div>`;
+      meta += `<div class="gen-opt-meta" style="color:${bad.length ? 'var(--amber)' : 'var(--blue)'};">Indisponibilidades: ${bad.length ? `sem novato para cobrir os dias ${bad.join(', ')}` : 'todos os dias com indisponível têm novato cobrindo'}</div>`;
     }
   }
   if(cfg.boost){
@@ -4825,7 +4956,7 @@ function genOptionInner(i, noAnim){
     const bst = [];
     for(let d = 0; d < cfg.D; d++) if(cfg.boost[d]) bst.push({ d: d + 1, off: offAt(d), max: cfg.boostMax[d] });
     const miss = bst.filter(x => x.off > x.max);
-    meta += `<div class="gen-opt-meta" style="color:${miss.length ? '#FBBF24' : '#60A5FA'};">Dias de maior demanda (folgas nas rampas / teto): ${bst.map(x => `dia ${x.d}: ${x.off} de ${x.max}`).join(' · ')}${miss.length ? ' · teto ultrapassado por causa de pedidos de folga ou regras pessoais' : ''}</div>`;
+    meta += `<div class="gen-opt-meta" style="color:${miss.length ? 'var(--amber)' : 'var(--blue)'};">Dias de maior demanda (folgas nas rampas / teto): ${bst.map(x => `dia ${x.d}: ${x.off} de ${x.max}`).join(' · ')}${miss.length ? ' · teto ultrapassado por causa de pedidos de folga ou regras pessoais' : ''}</div>`;
   }
   const clashes = genGroupClashes(cfg, sol.offs);
   const verdict = clashes.length
@@ -5831,6 +5962,7 @@ function genGo(step, dir){
       gen.appendStart = parseInt(t.value, 10);
       gen.appendOffs = null;
     }else if(t.id === 'genMonth'){
+      if(genMonthPassed(gen.year, parseInt(t.value, 10))){ t.value = gen.month; showToast('Esse mês já passou.'); return; }
       gen.month = parseInt(t.value, 10);
       gen.boost = new Set(); gen.boostMax = {};
       genPrefillRequests();
@@ -5840,6 +5972,10 @@ function genGo(step, dir){
       const y = parseInt(t.value, 10);
       if(!Number.isInteger(y) || y < 2020 || y > 2100){ t.value = gen.year; showToast('Confira o ano.'); return; }
       gen.year = y;
+      // mês escolhido ficou no passado neste ano: vai para o mês atual e atualiza a lista de meses
+      if(genMonthPassed(gen.year, gen.month)){ gen.month = new Date().getMonth(); }
+      const ms = document.getElementById('genMonth');
+      if(ms) [...ms.options].forEach((o, i) => { o.disabled = genMonthPassed(gen.year, i); o.selected = (i === gen.month); });
       gen.boost = new Set(); gen.boostMax = {};
       genPrefillRequests();
       genPrefillFa();
@@ -6476,6 +6612,42 @@ function exportXlsxForMonth(y, m){
 // ---------- Init ----------
 restoreUiState();
 loadState();
+
+// ---- Tema claro/escuro ----
+(function themeSetup(){
+  const root = document.documentElement;
+  const btn = document.getElementById('themeToggle');
+  const meta = document.getElementById('metaThemeColor');
+  const current = () => root.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+  function paint(t, animate){
+    if(animate){
+      root.classList.add('theme-anim');
+      clearTimeout(paint._t);
+      paint._t = setTimeout(() => root.classList.remove('theme-anim'), 380);
+    }
+    root.setAttribute('data-theme', t);
+    if(meta) meta.setAttribute('content', t === 'light' ? '#F6F7F9' : '#0F1720');
+    if(btn){
+      btn.setAttribute('aria-label', t === 'light' ? 'Mudar para o tema escuro' : 'Mudar para o tema claro');
+      btn.setAttribute('aria-pressed', String(t === 'light'));
+    }
+  }
+  paint(current(), false);
+  if(btn) btn.addEventListener('click', () => {
+    const next = current() === 'light' ? 'dark' : 'light';
+    try{ localStorage.setItem('escala-theme', next); }catch(e){}
+    paint(next, true);
+  });
+  // sem escolha salva, acompanha o tema do aparelho
+  try{
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = e => {
+      let saved = null; try{ saved = localStorage.getItem('escala-theme'); }catch(_){}
+      if(saved !== 'light' && saved !== 'dark') paint(e.matches ? 'light' : 'dark', true);
+    };
+    if(mq.addEventListener) mq.addEventListener('change', onChange); else if(mq.addListener) mq.addListener(onChange);
+  }catch(e){}
+})();
 
 if('serviceWorker' in navigator){
   window.addEventListener('load', () => {
