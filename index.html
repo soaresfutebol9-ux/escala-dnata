@@ -521,17 +521,19 @@
   .team-group .tg-chev{ color: var(--text-dim); transition: transform .2s ease; }
   .team-group.open .tg-chev{ transform: rotate(180deg); }
   /* abre e fecha deslizando: a altura anima de 0 a auto (grid 0fr → 1fr), com curva suave */
-  .team-group-body{ display: grid; grid-template-rows: 0fr; transition: grid-template-rows .46s cubic-bezier(.32,.72,0,1); }
-  .team-group.open .team-group-body{ grid-template-rows: 1fr; }
+  /* ABRIR: rápido e fluido (começa já, desacelera no fim). FECHAR: mais calmo, curva simétrica, sem "sumir" de uma vez */
+  .team-group-body{ display: grid; grid-template-rows: 0fr; transition: grid-template-rows .44s cubic-bezier(.45,.05,.25,1); }
+  .team-group.open .team-group-body{ grid-template-rows: 1fr; transition: grid-template-rows .3s cubic-bezier(.22,.9,.3,1); }
   .team-group .tg-inner{ overflow: hidden; min-height: 0; opacity: 0; transform: translateY(-8px);
-    transition: opacity .28s ease, transform .46s cubic-bezier(.32,.72,0,1); }
-  .team-group.open .tg-inner{ opacity: 1; transform: none; transition-delay: .06s, 0s; }
+    transition: opacity .38s ease-in-out, transform .44s cubic-bezier(.45,.05,.25,1); }
+  .team-group.open .tg-inner{ opacity: 1; transform: none; transition: opacity .22s ease-out, transform .3s cubic-bezier(.22,.9,.3,1); }
   .team-group .tg-pad{ padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
   .team-group .tg-pad .team-card{ margin: 0; }
   .team-group-body .team-card:last-child{ margin-bottom: 0; }
   .team-group-head{ transition: background .2s ease, border-color .2s ease; }
   .team-group.open .team-group-head{ border-color: var(--border-strong); }
-  .team-group .tg-chev{ transition: transform .46s cubic-bezier(.32,.72,0,1); }
+  .team-group .tg-chev{ transition: transform .44s cubic-bezier(.45,.05,.25,1); }
+  .team-group.open .tg-chev{ transition: transform .3s cubic-bezier(.22,.9,.3,1); }
   @media (prefers-reduced-motion: reduce){
     .team-group-body, .team-group .tg-inner, .team-group .tg-chev{ transition: none; }
   }
@@ -1174,10 +1176,13 @@
     position:fixed; inset:0; z-index:80; background:var(--bg); overflow:hidden;
     touch-action:none; overscroll-behavior:none; /* a tela expandida não rola/gira em nenhuma direção por conta própria */
     opacity:0; visibility:hidden; transform:translate3d(0,14px,0);
-    transition:opacity .26s ease, transform .32s cubic-bezier(.22,.9,.3,1), visibility 0s linear .32s;
+    /* FECHAR: mais calmo, curva simétrica */
+    transition:opacity .34s ease-in-out, transform .4s cubic-bezier(.45,.05,.25,1), visibility 0s linear .4s;
     will-change: opacity, transform; backface-visibility:hidden;
   }
-  .gen-full.open{ opacity:1; visibility:visible; transform:translate3d(0,0,0); transition-delay:0s; }
+  /* ABRIR: rápido e fluido, começa na hora e desacelera no fim */
+  .gen-full.open{ opacity:1; visibility:visible; transform:translate3d(0,0,0);
+    transition:opacity .16s ease-out, transform .26s cubic-bezier(.22,.9,.3,1), visibility 0s linear 0s; }
   .gen-full-inner{
     position:absolute; inset:0; display:flex; flex-direction:column;
     padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
@@ -2517,7 +2522,7 @@ function teamScrollToGroup(box, closedAbove){
   if(Math.abs(target - start) < 2) return;
   cancelAnimationFrame(teamScrollRaf);
   if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches){ se.scrollTop = target; return; }
-  const dur = 480, t0 = performance.now();
+  const dur = 320, t0 = performance.now();
   const ease = t => 1 - Math.pow(1 - t, 3);
   const stop = () => { cancelAnimationFrame(teamScrollRaf); window.removeEventListener('touchstart', stop, true); window.removeEventListener('wheel', stop, true); };
   window.addEventListener('touchstart', stop, { capture: true, passive: true, once: true });
