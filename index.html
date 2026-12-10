@@ -1173,10 +1173,11 @@
   .gen-full{
     position:fixed; inset:0; z-index:80; background:var(--bg); overflow:hidden;
     touch-action:none; overscroll-behavior:none; /* a tela expandida não rola/gira em nenhuma direção por conta própria */
-    opacity:0; visibility:hidden; transform:scale(.97);
-    transition:opacity .28s ease, transform .3s cubic-bezier(.2,.8,.2,1), visibility 0s linear .3s;
+    opacity:0; visibility:hidden; transform:translate3d(0,14px,0);
+    transition:opacity .26s ease, transform .32s cubic-bezier(.22,.9,.3,1), visibility 0s linear .32s;
+    will-change: opacity, transform; backface-visibility:hidden;
   }
-  .gen-full.open{ opacity:1; visibility:visible; transform:none; transition-delay:0s; }
+  .gen-full.open{ opacity:1; visibility:visible; transform:translate3d(0,0,0); transition-delay:0s; }
   .gen-full-inner{
     position:absolute; inset:0; display:flex; flex-direction:column;
     padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
@@ -1274,7 +1275,10 @@
   .gen-table tr.newp td.nm{ color:var(--accent); }
   .gen-table td.c.pre{ background:repeating-linear-gradient(45deg, var(--hatch-a) 0 4px, var(--hatch-b) 4px 8px); position:relative; }
   /* dias que já passaram ficam mais apagados */
-  .gen-table th.dh.past, .gen-table td.c.past, .gen-table tr.foot td.past{ opacity: 0.4; }
+  .gen-table td.c.past .gen-cell, .gen-table td.c.past .gen-code{ opacity: 0.42; }
+  .gen-table th.dh.past .dn, .gen-table th.dh.past .dw{ opacity: 0.45; }
+  .gen-table tr.foot td.past{ color: var(--text-faint); }
+  .gen-table td.c.past.wknd, .gen-table th.dh.past.wknd, .gen-table tr.foot td.past.wknd{ background-image: none; }
   /* linhas entre os dias e fim de semana bem visível */
   .gen-table th.dh, .gen-table td.c, .gen-table tr.foot td:not(.nm){ border-left: 1px solid var(--hair); }
   .gen-table th, .gen-table td{ border-bottom-color: var(--hair-2); }
@@ -2494,14 +2498,50 @@ function teamGroupsHtml(people, cardFn, openSet, opts){
     </div>`;
   }).join('');
 }
+// Ao abrir um grupo, rola a página para o grupo caber inteiro na tela: grupo curto fica centralizado,
+// grupo comprido (ou que não cabe) fica com o cabeçalho no topo. A rolagem acompanha a animação de abrir.
+let teamScrollRaf = 0;
+function teamScrollToGroup(box, closedAbove){
+  const se = document.scrollingElement || document.documentElement;
+  const vh = window.innerHeight, pad = 14;
+  const head = box.querySelector('.team-group-head');
+  const inner = box.querySelector('.tg-inner');
+  const finalH = head.offsetHeight + (inner ? inner.scrollHeight : 0);
+  const docTopFinal = box.getBoundingClientRect().top + se.scrollTop - closedAbove;
+  const curTop = docTopFinal - se.scrollTop, curBottom = curTop + finalH;
+  if(curTop >= pad && curBottom <= vh - pad) return; // já aparece inteiro
+  const target = Math.max(0, (finalH + pad * 2 <= vh)
+    ? docTopFinal - (vh - finalH) / 2   // cabe na tela: centraliza
+    : docTopFinal - pad);               // não cabe: cabeçalho no topo
+  const start = se.scrollTop;
+  if(Math.abs(target - start) < 2) return;
+  cancelAnimationFrame(teamScrollRaf);
+  if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches){ se.scrollTop = target; return; }
+  const dur = 480, t0 = performance.now();
+  const ease = t => 1 - Math.pow(1 - t, 3);
+  const stop = () => { cancelAnimationFrame(teamScrollRaf); window.removeEventListener('touchstart', stop, true); window.removeEventListener('wheel', stop, true); };
+  window.addEventListener('touchstart', stop, { capture: true, passive: true, once: true });
+  window.addEventListener('wheel', stop, { capture: true, passive: true, once: true });
+  const step = now => {
+    const t = Math.min(1, (now - t0) / dur);
+    se.scrollTop = start + (target - start) * ease(t);
+    if(t < 1) teamScrollRaf = requestAnimationFrame(step);
+    else { window.removeEventListener('touchstart', stop, true); window.removeEventListener('wheel', stop, true); }
+  };
+  teamScrollRaf = requestAnimationFrame(step);
+}
 function bindTeamGroupToggles(list, openSet){
   list.querySelectorAll('[data-group-toggle]').forEach(btn => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.groupToggle, box = btn.closest('.team-group');
       const nowOpen = !box.classList.contains('open');
+      let closedAbove = 0; // quanto o conteúdo acima vai encolher (grupo que estava aberto e fica antes deste)
       if(nowOpen){
         // acordeão: abrir um grupo fecha o que estava aberto (as duas animações rodam juntas)
         list.querySelectorAll('.team-group.open').forEach(o => {
+          if(o.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING){
+            const bd = o.querySelector('.team-group-body'); closedAbove += bd ? bd.offsetHeight : 0;
+          }
           o.classList.remove('open');
           const ob = o.querySelector('[data-group-toggle]'); if(ob) ob.setAttribute('aria-expanded', 'false');
         });
@@ -2511,13 +2551,7 @@ function bindTeamGroupToggles(list, openSet){
       }
       box.classList.toggle('open', nowOpen);
       btn.setAttribute('aria-expanded', String(nowOpen));
-      if(nowOpen){
-        // com o grupo de cima fechando, o cabeçalho sobe; acompanha suavemente se sair da tela
-        setTimeout(() => {
-          const r = btn.getBoundingClientRect();
-          if(r.top < 70) window.scrollBy({ top: r.top - 90, behavior: 'smooth' });
-        }, 380);
-      }
+      if(nowOpen) teamScrollToGroup(box, closedAbove);
     });
   });
 }
@@ -5297,7 +5331,7 @@ function openFullOverlay(title, tabsHtml, innerHtml){
   f.classList.toggle('force-land', portraitNow);
   if(portraitNow) genTiltStart(); // janela em pé: usa o sensor para saber para que lado deitar
   genFullLayout();
-  setTimeout(() => genScrollToToday(document.getElementById('genFullHost')), 80);
+  genScrollToToday(document.getElementById('genFullHost')); // posição já certa antes de aparecer (nada de mexer no meio da animação)
   pushOverlay('genFull');
   requestAnimationFrame(() => f.classList.add('open'));
 }
