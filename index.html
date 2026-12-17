@@ -3465,6 +3465,7 @@ function genBestPattern(P, cfg, costOff, relax, opts){
     const nxt = (d + 1) * size;
     const dow = dows[d], isSun = dow === 0;
     const forced = P.forced[d];
+    const rq = P.reqMask || P.forced; // dias pedidos um a um: só eles dão a exceção de folga colada (folga fixa de sábado não dá)
     const sunOffOk = !sunRule || !isSun || s < maxSun;
     const ns = (sunRule && isSun) ? s + 1 : s;
     const nt = (sunRule && isSun) ? 0 : t;
@@ -3478,7 +3479,7 @@ function genBestPattern(P, cfg, costOff, relax, opts){
       else if(f === 2){ ok = true; nf = 3; }
       else if(f === 1){
         if(forced && d > 0 && P.forced[d-1]){ ok = true; nf = 3; }                 // pedidos colados: o usuário quis assim
-        else if(forced || (d > 0 && P.forced[d-1])){ ok = true; pen = 30; nf = 3; } // exceção: um dos dois é dia específico
+        else if((forced && rq[d]) || (d > 0 && P.forced[d-1] && rq[d-1])){ ok = true; pen = 30; nf = 3; } // exceção: um dos dois é dia específico PEDIDO
         else if(adjOk){ ok = true; pen = 150; nf = 3; }
       }else if(f === 3){
         if(forced && d > 1 && P.forced[d-1] && P.forced[d-2]){ ok = true; nf = 3; } // sequência toda pedida pelo usuário
@@ -3592,7 +3593,8 @@ function genValidate(cfg, offs, exc){
     }
     // folgas coladas fora da FA
     for(let d = 0; d < DD - 1; d++){
-      if(a[d] && a[d+1] && !isFaFirst[d] && !(forced[d] || forced[d+1]) && !(d > 0 && isFaFirst[d-1])){
+      const rqv = P.reqMask ? (s ? P.reqMask.slice(s) : P.reqMask) : forced;
+      if(a[d] && a[d+1] && !isFaFirst[d] && !(forced[d] && forced[d+1]) && !(rqv[d] || rqv[d+1]) && !(d > 0 && isFaFirst[d-1])){
         issues.push(`${P.name}: folgas coladas nos dias ${d+1+s} e ${d+2+s} fora de uma FA`);
         break;
       }
@@ -4015,12 +4017,12 @@ function genPrecheckFast(cfg){
   const items = [];
   const D = cfg.D, N = cfg.people.length, offs = cfg.rules.offs, M = cfg.M;
   cfg.people.forEach(P => {
-    if(P.forcedCount > offs){
+    if(P.forcedCount > offs + 1){
       items.push({
         title: P.name,
-        detail: `pediu ${P.forcedCount} dias de folga, mas a regra está em ${offs} folgas por pessoa.`,
+        detail: `pediu mais dias de folga do que o mínimo de folgas por pessoa permite.`,
         fix: P.forcedCount <= 9
-          ? `Aumente “Folgas por pessoa” para ${P.forcedCount} ou tire ${P.forcedCount - offs} pedido(s) dessa pessoa.`
+          ? `Aumente “Folgas por pessoa” ou tire alguns pedidos dessa pessoa.`
           : `Tire pedidos dessa pessoa: o máximo permitido é 9 folgas no mês.`
       });
     }
@@ -4033,7 +4035,7 @@ function genPrecheckFast(cfg){
   if(cfg.poolIdx && total > D * cap){
     items.push({
       title: 'Mínimo de pessoas disponíveis por dia',
-      detail: `${R} pessoas × ${offs} folgas = ${total} folgas. Para ter pelo menos ${cfg.minAvail} disponíveis por dia, só ${cap} podem folgar por dia: ${cap} × ${D} dias = ${D * cap}.`,
+      detail: `com esse mínimo de pessoas disponíveis por dia não sobra espaço para todo mundo folgar.`,
       fix: `Diminua “Mínimo de pessoas disponíveis por dia” para ${maxMin} ou menos, ou diminua as folgas por pessoa.`
     });
   }else if(!cfg.poolIdx && N * offs > D * M){
@@ -4054,10 +4056,10 @@ function genPrecheckFast(cfg){
     items.push({
       title: 'Pedidos de folga no mesmo dia',
       detail: cfg.poolIdx
-        ? `no dia ${c.day}, ${c.n} pessoas pediram folga e com mínimo de ${cfg.minAvail} disponíveis só ${cap} podem folgar${crowded.length > 1 ? ` (e mais ${crowded.length - 1} dia(s) assim)` : ''}.`
+        ? `gente demais pediu folga no dia ${c.day}${crowded.length > 1 ? ' (e em outros dias também)' : ''} e isso derruba os disponíveis abaixo do mínimo.`
         : `no dia ${c.day}, ${c.n} pessoas pediram folga e o limite é ${M} por dia${crowded.length > 1 ? ` (e mais ${crowded.length - 1} dia(s) assim)` : ''}.`,
       fix: cfg.poolIdx
-        ? `Diminua o mínimo de disponíveis para ${Math.max(0, R - Math.max(...crowded.map(x => x.n)))} ou menos, ou mude alguns pedidos.`
+        ? `Mude alguns pedidos desse dia ou diminua o mínimo de disponíveis.`
         : `Aumente o máximo por dia para ${Math.max(...crowded.map(x => x.n))} ou mude alguns pedidos.`
     });
   }
@@ -4066,8 +4068,8 @@ function genPrecheckFast(cfg){
   if(sundays && needSun > sundays * cap){
     items.push({
       title: 'Domingos de folga',
-      detail: `${needSun} domingos de folga são necessários (1 por pessoa), mas o mês tem ${sundays} domingos e só ${cap} pessoa${cap === 1 ? '' : 's'} pode${cap === 1 ? '' : 'm'} folgar por dia: ${sundays * cap}.`,
-      fix: cfg.poolIdx ? `Diminua o mínimo de disponíveis para ${Math.max(0, R - Math.ceil(needSun / sundays))} ou menos.` : `Aumente o máximo por dia para pelo menos ${Math.ceil(needSun / sundays)}.`
+      detail: `todo mundo precisa folgar 1 domingo, mas com esse mínimo de disponíveis os domingos do mês não comportam todo mundo.`,
+      fix: cfg.poolIdx ? `Diminua o mínimo de pessoas disponíveis por dia.` : `Aumente o limite de folgas por dia.`
     });
   }
   return items;
@@ -4077,37 +4079,35 @@ function genPrecheckFast(cfg){
 // Pessoas com o mesmo motivo viram um item só.
 function genPrecheckDeep(cfg){
   const zero = new Float64Array(cfg.D);
-  const labels = {
-    2: 'a regra do domingo (1 domingo de folga no mês)',
-    3: 'a FA (folga agrupada) junto com o domingo',
-    4: 'a regra de não ter folgas coladas fora da FA',
-    5: `o limite de ${cfg.W} dias seguidos trabalhando`
-  };
-  const groups = {};
+  const DOWN = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  // a pessoa fecha sozinha? (regras normais ou, no último caso, com as exceções avisadas)
+  const fits = Q => !!genBestPattern(Q, cfg, zero, 0) || GEN_EXC_LADDER.some(o => !!genBestPattern(Q, cfg, zero, 0, o));
+  const items = [];
   cfg.people.forEach(P => {
-    if(P.forcedCount > cfg.rules.offs) return; // já explicado em genPrecheckFast
-    if(genBestPattern(P, cfg, zero, 0)) return;
-    let why = 'as regras juntas';
-    for(const r of [2, 3, 4, 5]){
-      if(genBestPattern(P, cfg, zero, r)){ why = labels[r]; break; }
+    if(P.forcedCount > cfg.rules.offs + 1) return; // já explicado em genPrecheckFast
+    if(fits(P)) return;
+    // descobre, em palavras simples, o que está pesando para essa pessoa
+    const noReq = P.forced.map((v, d) => v && !P.reqMask[d]);
+    const noFix = P.forced.map((v, d) => v && !(P.fixedMask && P.fixedMask[d]));
+    const sunOf = arr => arr.filter((v, d) => v && cfg.dows[d] === 0).length;
+    let detail, fix;
+    if(P.reqMask.some(Boolean) && fits(Object.assign({}, P, { forced: noReq, reqMask: P.reqMask.map(() => false), forcedCount: noReq.filter(Boolean).length, forcedSundays: sunOf(noReq) }))){
+      detail = `os dias que ${P.name} pediu de folga não deixam encaixar as outras folgas sem ele(a) passar de 5 dias seguidos trabalhando.`;
+      fix = `Tire ou mude um dos pedidos de ${P.name}.`;
+    }else if(P.carryWork > 0 && fits(Object.assign({}, P, { carryWork: 0 }))){
+      detail = `${P.name} veio do mês passado com dias seguidos de trabalho e precisa folgar logo no começo, mas isso não combina com o resto das regras dele(a).`;
+      fix = `Confira os dias trabalhados por ${P.name} no fim do mês passado ou mude o primeiro pedido dele(a).`;
+    }else if(P.fixedMask && P.fixedMask.some(Boolean) && fits(Object.assign({}, P, { forced: noFix, fixedMask: P.fixedMask.map(() => false), forcedCount: noFix.filter(Boolean).length, forcedSundays: sunOf(noFix) }))){
+      const days = [...new Set(cfg.dows.filter((w, d) => P.fixedMask[d]))].map(w => DOWN[w]);
+      detail = `a folga fixa de ${P.name} (${days.join(', ')}) não deixa encaixar as outras folgas dele(a).`;
+      fix = `Aumente as folgas por pessoa ou tire os pedidos de ${P.name}.`;
+    }else{
+      detail = `as regras de ${P.name} (folgas, domingo, FA e 5 dias seguidos) não fecham juntas neste mês.`;
+      fix = `Tire algum pedido de ${P.name} ou aumente as folgas por pessoa.`;
     }
-    const works = k => k >= P.forcedCount && !!genBestPattern(Object.assign({}, P, { K: k }), cfg, zero, 0);
-    let sug = null;
-    for(let k = cfg.rules.offs + 1; k <= 9 && !sug; k++) if(works(k)) sug = k;
-    for(let k = cfg.rules.offs - 1; k >= MIN_OFF_DAYS_PER_MONTH && !sug; k--) if(works(k)) sug = k;
-    const key = why + '|' + sug;
-    (groups[key] = groups[key] || { why, sug, names: [] }).names.push(P.name);
+    items.push({ title: P.name, detail, fix });
   });
-  return Object.values(groups).map(g => {
-    const many = g.names.length > 1;
-    return {
-      title: genJoinNames(g.names),
-      detail: `com ${cfg.rules.offs} folgas ${many ? 'não dá' : 'não dá'} para respeitar ${g.why} junto com as outras regras (pedidos, FA, domingo e ${cfg.W} dias seguidos).`,
-      fix: g.sug
-        ? `Com ${g.sug} folgas por pessoa ${many ? 'essas pessoas fecham' : 'essa pessoa fecha'}. Ajuste “Folgas por pessoa” ou revise os pedidos ${many ? 'delas' : 'dela'}.`
-        : `Revise os pedidos de folga ${many ? 'dessas pessoas' : 'dessa pessoa'} e o mês anterior.`
-    };
-  });
+  return items;
 }
 
 function genPrecheckAppend(cfg){
@@ -4240,67 +4240,71 @@ async function genDiagnoseAppend(cfg, seed){
 }
 
 async function genDiagnoseRun(cfg, bad, seed){
-  const items = [];
-  const generic = { title: 'Não encontrei uma combinação válida', detail: 'Com esses filtros juntos, nenhuma escala passou em todas as regras.', fix: 'Diminua as folgas por pessoa, tire pedidos ou restrições, ou diminua o mínimo de pessoas disponíveis por dia.' };
+  const generic = { title: 'Não consegui montar a escala', detail: 'Com essas regras juntas, nenhuma combinação fecha.', fix: 'Tente diminuir o mínimo de pessoas disponíveis por dia e tirar alguns pedidos de folga ao mesmo tempo.' };
   if(!bad) return [generic];
   const quick = async c => (await genRun(c, seed + 7, { want: 1, maxTries: 10, budget: 1200 })).options.length > 0;
-  const over = [];
-  for(let d = 0; d < cfg.D; d++){
-    const n = (bad.poolOff && cfg.poolMax != null) ? bad.poolOff[d] : bad.load[d];
-    if(n > (cfg.poolMax != null ? cfg.poolMax : cfg.M)) over.push(d + 1);
-  }
-  const conflicts = cfg.groups.map(g => {
+  const withK = (c, k) => Object.assign({}, c, { rules: Object.assign({}, c.rules, { offs: k }), people: c.people.map(P => Object.assign({}, P, { K: k })) });
+  const noReq = c => Object.assign({}, c, { people: c.people.map(P => {
+    const forced = P.forced.map((v, d) => v && !P.reqMask[d]);
+    return Object.assign({}, P, { forced, reqMask: P.reqMask.map(() => false), forcedCount: forced.filter(Boolean).length, forcedSundays: forced.filter((v, d) => v && c.dows[d] === 0).length });
+  }) });
+  const items = [];
+  // 1) restrições de "não folgar junto" (uma por vez)
+  const clashing = cfg.groups.map(g => {
     let n = 0;
     for(let d = 0; d < cfg.D; d++){ const tg = g.filter(i => bad.offs[i][d]); if(tg.length >= 2 && tg.some(i => !cfg.people[i].frozen)) n++; }
     return { g, n };
-  }).filter(x => x.n > 0).sort((a, b) => b.n - a.n);
-  const rest = bad.issues.filter(t => !/^Dia \d+:/.test(t) && !/folgam juntos/.test(t));
-
-  if(over.length){
-    let okMin = null;
-    for(let j = 1; j <= 3 && !okMin && cfg.minAvail - j >= 0; j++){
-      if(await quick(genApplyMinAvail(cfg, cfg.minAvail - j))) okMin = cfg.minAvail - j;
+  }).filter(x => x.n > 0).sort((x, y) => y.n - x.n);
+  for(const c of clashing.slice(0, 2)){
+    if(await quick(Object.assign({}, cfg, { groups: cfg.groups.filter(x => x !== c.g) }))){
+      items.push({
+        title: `Restrição entre ${genJoinNames(c.g.map(i => cfg.people[i].name))}`,
+        detail: 'essas pessoas não podem folgar juntas, e isso não cabe com o resto das regras neste mês.',
+        fix: 'Se você tirar essa restrição, a escala sai.'
+      });
     }
+  }
+  // 2) pedidos de folga
+  if(cfg.people.some(P => P.reqMask.some(Boolean)) && await quick(noReq(cfg))){
+    // dia mais disputado, para a pessoa saber onde olhar
+    let worst = -1, wn = 0;
+    for(let d = 0; d < cfg.D; d++){ const n = cfg.people.filter(P => P.reqMask[d]).length; if(n > wn){ wn = n; worst = d; } }
     items.push({
-      title: 'Mínimo de pessoas disponíveis por dia',
-      detail: `para ter sempre pelo menos ${cfg.minAvail} disponíveis, não consegui encaixar todo mundo (ex.: dia ${over.slice(0, 3).join(', ')}).`,
-      fix: okMin != null ? `Com mínimo de ${okMin} a escala sai. Diminua “Mínimo de pessoas disponíveis por dia”.` : 'Diminua o mínimo de disponíveis por dia ou as folgas por pessoa.'
+      title: 'Pedidos de folga',
+      detail: `os dias pedidos de folga deixam gente demais de folga ao mesmo tempo${worst >= 0 && wn > 1 ? `, principalmente no dia ${worst + 1}` : ''}.`,
+      fix: 'Se você tirar ou mudar alguns pedidos, a escala sai.'
     });
   }
-  for(const c of conflicts.slice(0, 3)){
-    const ok = await quick(Object.assign({}, cfg, { groups: cfg.groups.filter(x => x !== c.g) }));
-    const nm = genJoinNames(c.g.map(i => cfg.people[i].name));
-    items.push({
-      title: `Restrição ${nm}`,
-      detail: `não consegui evitar que folguem no mesmo dia (${c.n} dia${c.n > 1 ? 's' : ''}) respeitando as outras regras.`,
-      fix: ok ? 'Sem essa restrição a escala sai. Remova-a no passo “Restrições” ou diminua o mínimo de disponíveis por dia.' : 'Remova essa restrição ou diminua o mínimo de pessoas disponíveis por dia.'
-    });
+  // 3) mínimo de disponíveis
+  if(cfg.poolIdx && cfg.minAvail > 0){
+    for(let j = 1; j <= 3 && cfg.minAvail - j >= 0; j++){
+      if(await quick(genApplyMinAvail(cfg, cfg.minAvail - j))){
+        items.push({
+          title: 'Mínimo de pessoas disponíveis',
+          detail: 'manter esse mínimo todos os dias não cabe com as folgas e os pedidos deste mês.',
+          fix: `Se você diminuir o mínimo de disponíveis em ${j}, a escala sai.`
+        });
+        break;
+      }
+    }
   }
-  if(rest.length) items.push({ title: 'Outras regras', detail: rest.slice(0, 3).join('; ') + '.', fix: 'Revise os pedidos de folga e as folgas por pessoa.' });
-  // testa, uma de cada vez, mudanças possíveis e diz exatamente quais fazem a escala sair
-  const works = [];
-  const tryFix = async (label, c) => { if(await quick(c)) works.push(label); };
-  const withK = (c, k) => Object.assign({}, c, { rules: Object.assign({}, c.rules, { offs: k }), people: c.people.map(P => Object.assign({}, P, { K: k })) });
-  if(cfg.poolIdx && cfg.minAvail > 0) await tryFix(`baixar “Mínimo de pessoas disponíveis por dia” para ${cfg.minAvail - 1}`, genApplyMinAvail(cfg, cfg.minAvail - 1));
-  if(cfg.poolIdx && cfg.minAvail > 1) await tryFix(`baixar o mínimo de disponíveis para ${cfg.minAvail - 2}`, genApplyMinAvail(cfg, cfg.minAvail - 2));
+  // 4) dias de maior demanda
+  if(cfg.boost && await quick(Object.assign({}, cfg, { boost: null }))){
+    items.push({ title: 'Dias de maior demanda', detail: 'esses dias deixam poucas vagas de folga.', fix: 'Se você tirar um desses dias, a escala sai.' });
+  }
+  // 5) folgas por pessoa
   const k0 = cfg.rules.offs;
-  if(k0 > MIN_OFF_DAYS_PER_MONTH) await tryFix(`baixar “Folgas por pessoa” para ${k0 - 1}`, withK(cfg, k0 - 1));
-  if(cfg.people.some(P => P.faMode === 'must')) await tryFix('desligar a folga agrupada (FA) de quem precisa dela este mês', Object.assign({}, cfg, { people: cfg.people.map(P => P.faMode === 'must' ? Object.assign({}, P, { faMode: 'never' }) : P) }));
-  if(cfg.groups.length) await tryFix('tirar as restrições de “não folgar junto”', Object.assign({}, cfg, { groups: [] }));
-  if(cfg.people.some(P => P.reqMask.some(Boolean))){
-    await tryFix('tirar os dias pedidos de folga', Object.assign({}, cfg, { people: cfg.people.map(P => {
-      const forced = P.forced.map((v, d) => v && !P.reqMask[d]);
-      return Object.assign({}, P, { forced, reqMask: P.reqMask.map(() => false), forcedCount: forced.filter(Boolean).length, forcedSundays: forced.filter((v, d) => v && cfg.dows[d] === 0).length });
-    }) }));
+  if(k0 > MIN_OFF_DAYS_PER_MONTH && await quick(withK(cfg, k0 - 1))){
+    items.push({ title: 'Folgas por pessoa', detail: 'o número de folgas por pessoa não cabe com as outras regras.', fix: 'Se você diminuir “Folgas por pessoa” em 1, a escala sai.' });
   }
-  if(cfg.boost) await tryFix('tirar os dias de maior demanda', Object.assign({}, cfg, { boost: null }));
-  if(works.length){
-    items.push({ title: 'O que mudar para a escala sair', detail: 'Testei uma mudança de cada vez e estas funcionam:', fix: works.map(w => '• ' + w).join('\n') });
-  }else if(cfg.poolIdx && cfg.minAvail > 0 && k0 > MIN_OFF_DAYS_PER_MONTH){
-    const both = await quick(genApplyMinAvail(withK(cfg, k0 - 1), cfg.minAvail - 1));
-    items.push({ title: 'O que mudar para a escala sair', detail: 'Nenhuma mudança sozinha resolveu.', fix: both ? `Combinando: mínimo de disponíveis ${cfg.minAvail - 1} e folgas por pessoa ${k0 - 1}, a escala sai.` : 'Combine várias: diminua o mínimo de disponíveis, baixe as folgas por pessoa e tire restrições ou pedidos.' });
+  if(items.length) return items;
+  // 6) nenhuma mudança sozinha resolve: aponta quem não fechou
+  const names = [];
+  (bad.issues || []).forEach(t => { const m = /^(.+?): /.exec(t); if(m && !/^Dia \d+/.test(t) && !names.includes(m[1])) names.push(m[1]); });
+  if(names.length){
+    return [{ title: 'Quem está travando', detail: `as regras de ${genJoinNames(names.slice(0, 3))} não fecharam juntas com o resto da equipe.`, fix: 'Confira os pedidos de folga e os dias trabalhados no fim do mês passado dessas pessoas.' }];
   }
-  return items.length ? items : [generic];
+  return [generic];
 }
 
 
@@ -6880,7 +6884,7 @@ loadState();
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261217-035346';
+const APP_BUILD = '20261217-043846';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
