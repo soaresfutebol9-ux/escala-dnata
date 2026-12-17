@@ -3431,17 +3431,21 @@ function genDayInfo(year, month){
 // relax: 0 = todas as regras; 1 = (sem uso); 2 = solta a regra do domingo;
 // 3 = FA deixa de ser obrigatória; 4 = permite folgas coladas fora da FA (com custo);
 // 5 = permite 1 dia seguido a mais. Retorna array de booleanos (true = folga) ou null.
-function genBestPattern(P, cfg, costOff, relax){
+function genBestPattern(P, cfg, costOff, relax, opts){
   const D = cfg.D, dows = cfg.dows;
-  const K = Math.min(P.K, 12); // a meta de folgas é exata: nunca sobe, nem afrouxando as outras regras
+  const K = Math.min(P.K, 12); // folgas por pessoa = MÍNIMO: nunca menos que isso
+  // opts.extraOff (último recurso, avisado na tela): 1 folga a mais, nunca mais que isso e só se não passar do máximo do mês
+  const Kmax = (opts && opts.extraOff && K + 1 <= (cfg.maxOffs || 9)) ? K + 1 : K;
   const W = cfg.W + (relax >= 5 ? 1 : 0);
   const SW = cfg.SW;
   const sunRule = P.sunRule && relax < 2;
-  const maxSun = sunRule ? Math.max(1, P.forcedSundays) : 0;
+  // opts (só usado como último recurso, e sempre avisado na tela): sunExtra = permite 1 domingo de folga a mais;
+  // faOptional = a FA deixa de ser obrigatória neste mês
+  const maxSun = sunRule ? Math.max(1, P.forcedSundays) + ((opts && opts.sunExtra) ? 1 : 0) : 0;
   const faEnabled = P.faMode === 'must';
-  const mustEnd = faEnabled && relax < 3;
+  const mustEnd = faEnabled && relax < 3 && !(opts && opts.faOptional);
   const adjOk = relax >= 4;
-  const O = K + 1, R = W + 1, S = maxSun + 1, T = SW + 1, F = 4, A = faEnabled ? 2 : 1;
+  const O = Kmax + 1, R = W + 1, S = maxSun + 1, T = SW + 1, F = 4, A = faEnabled ? 2 : 1;
   // índice do estado: o (folgas), r (dias seguidos), s (domingos de folga), t (domingos seguidos
   // trabalhados), f (0 = ontem trabalhou, 1 = ontem folga solta, 2 = ontem foi o 1º dia da FA, 3 = ontem fechou um par de folgas), a (FA já usada)
   const sF = A, sT = F * A, sS = T * sT, sR = S * sS, sO = R * sR;
@@ -3452,7 +3456,7 @@ function genBestPattern(P, cfg, costOff, relax){
 
   const endBase = D * size;
   for(let o = 0; o < O; o++) for(let r = 0; r < R; r++) for(let s = 0; s < S; s++) for(let t = 0; t < T; t++) for(let f = 0; f < F; f++) for(let a = 0; a < A; a++){
-    const ok = (o === K) && (!sunRule || s >= 1) && (!mustEnd || a === 1) && f !== 2;
+    const ok = (o >= K && o <= Kmax) && (!sunRule || s >= 1) && (!mustEnd || a === 1) && f !== 2;
     V[endBase + o*sO + r*sR + s*sS + t*sT + f*sF + a] = ok ? 0 : GEN_INF;
   }
 
@@ -3468,7 +3472,7 @@ function genBestPattern(P, cfg, costOff, relax){
     // folga comum (ou 2º dia da FA, quando f === 2). Nunca 3 folgas seguidas: o máximo são 2,
     // e o par só vale se for FA ou se um dos dois dias for um dia específico pedido.
     // f: 0 = ontem trabalhou, 1 = ontem folga solta, 2 = ontem 1º dia da FA, 3 = ontem fechou um par de folgas
-    if(o < K && sunOffOk){
+    if(o < Kmax && sunOffOk){
       let ok = false, pen = 0, nf = 1;
       if(f === 0) ok = true;
       else if(f === 2){ ok = true; nf = 3; }
@@ -3487,7 +3491,7 @@ function genBestPattern(P, cfg, costOff, relax){
     }
     // 1º dia da FA. Sábado (sáb+dom): é o dia da FA e zera a contagem de dias seguidos.
     // Domingo (dom+seg): ainda conta na sequência; quem zera é a segunda (FA).
-    if(faEnabled && a === 0 && f === 0 && o < K && sunOffOk && (dow === 6 || dow === 0) && d + 1 < D && (dow === 6 || r < W)){
+    if(faEnabled && a === 0 && f === 0 && o < Kmax && sunOffOk && (dow === 6 || dow === 0) && d + 1 < D && (dow === 6 || r < W)){
       const idx = (o+1)*sO + (dow === 6 ? 0 : r+1)*sR + ns*sS + nt*sT + 2*sF + 1;
       const v = V[nxt + idx];
       if(v < GEN_INF){ res[2] = costOff[d] + v; res[3] = idx; }
@@ -3506,7 +3510,7 @@ function genBestPattern(P, cfg, costOff, relax){
     // só vale calcular estados alcançáveis: não dá para ter mais folgas que dias passados
     // nem faltar mais folgas do que dias restantes. O resto fica como inviável.
     V.fill(GEN_INF, base, base + size);
-    const oLo = Math.max(0, K - (D - d)), oHi = Math.min(K, d);
+    const oLo = Math.max(0, K - (D - d)), oHi = Math.min(Kmax, d);
     for(let o = oLo; o <= oHi; o++) for(let r = 0; r < R; r++) for(let s = 0; s < S; s++) for(let t = 0; t < T; t++) for(let f = 0; f < F; f++) for(let a = 0; a < A; a++){
       evalState(d, o, r, s, t, f, a);
       let best = res[0];
@@ -3549,7 +3553,7 @@ function genFaFirstDays(a, dows){
   return out;
 }
 
-function genValidate(cfg, offs){
+function genValidate(cfg, offs, exc){
   const issues = [];
   const D = cfg.D, dows = cfg.dows;
   cfg.people.forEach((P, i) => {
@@ -3559,12 +3563,13 @@ function genValidate(cfg, offs){
     const dws = s ? dows.slice(s) : dows;
     const forced = s ? P.forced.slice(s) : P.forced;
     const DD = a.length;
+    const ex = exc && exc[i]; // exceção controlada desta pessoa (avisada ao usuário)
     const need = (P.isNew || P.flex) ? P.K : cfg.rules.offs;
-    const faMode = P._faRelaxed ? 'none' : P.faMode;
+    const faMode = (P._faRelaxed || (ex && ex.faOptional)) ? 'none' : P.faMode;
     const sunRule = P.sunRule && !P._sunRelaxed;
     const count = a.filter(Boolean).length;
     if(count < need) issues.push(`${P.name}: ${count} folga(s), abaixo da meta de ${need}`);
-    if(count > P.K) issues.push(`${P.name}: ${count} folgas, acima das ${P.K} definidas`);
+    if(count > P.K + ((ex && ex.extraOff) ? 1 : 0)) issues.push(`${P.name}: ${count} folgas, acima das ${P.K} definidas`);
 
     const faDays = genFaFirstDays(a, dws);
     const isFaFirst = new Array(DD).fill(false);
@@ -3605,7 +3610,7 @@ function genValidate(cfg, offs){
         if(a[d]) { sunOff++; t = 0; }
         else { t++; if(t > cfg.SW && !chainBroken){ chainBroken = true; issues.push(`${P.name}: passa de ${cfg.SW} domingos seguidos sem folga (dia ${d+1+s})`); } }
       }
-      const allowed = Math.max(1, P.forcedSundays);
+      const allowed = Math.max(1, P.forcedSundays) + ((ex && ex.sunExtra) ? 1 : 0);
       if(sunOff === 0) issues.push(`${P.name}: nenhum domingo de folga no mês`);
       else if(sunOff > allowed) issues.push(`${P.name}: ${sunOff} domingos de folga (o certo é 1)`);
     }
@@ -3614,6 +3619,14 @@ function genValidate(cfg, offs){
     let n = 0, anyNew = false;
     for(let i = 0; i < offs.length; i++) if(offs[i][d]){ n++; if(!cfg.people[i].frozen) anyNew = true; }
     if(n > cfg.M && anyNew) issues.push(`Dia ${d+1}: ${n} pessoas de folga (limite ${cfg.M})`);
+  }
+  // mínimo de pessoas disponíveis por dia (só quem conta na linha "Disponíveis")
+  if(cfg.poolIdx && cfg.poolMax != null){
+    for(let d = 0; d < D; d++){
+      let n = 0, anyNew = false;
+      cfg.poolIdx.forEach(i => { if(offs[i][d]){ n++; if(!cfg.people[i].frozen) anyNew = true; } });
+      if(n > cfg.poolMax && anyNew) issues.push(`Dia ${d+1}: só ${cfg.poolIdx.length - n} disponíveis (mínimo ${cfg.poolIdx.length - cfg.poolMax})`);
+    }
   }
   (cfg.softGroups ? [] : cfg.groups).forEach(g => {
     for(let d = 0; d < D; d++){
@@ -3653,11 +3666,20 @@ function genClashExplain(cfg, g){
   };
   return {
     why: 'as outras regras (limite de pessoas de folga por dia, FA, domingo e dias seguidos de trabalho) não deixaram espaço para separar todo mundo.',
-    fix: 'Aumente o limite de pessoas de folga por dia no passo “Regras”, ou tire alguém dessa restrição.'
+    fix: 'Diminua o mínimo de pessoas disponíveis por dia no passo “Regras”, ou tire alguém dessa restrição.'
   };
 }
 
 const GEN_MAX_WORK = 5; // regra fixa: no máximo 5 dias seguidos trabalhando
+// Último recurso quando as regras de UMA pessoa não fecham juntas (ex.: pedido de folga num domingo tardio +
+// regra do domingo + FA): tenta primeiro 1 domingo de folga a mais, depois tirar a FA obrigatória do mês.
+// extraOff = 1 folga a mais (nunca 2 a mais). Nunca mexe nos 5 dias seguidos nem deixa alguém com menos folgas que o mínimo.
+// Sempre aparece como aviso no resultado.
+const GEN_EXC_LADDER = [
+  { extraOff: true }, { sunExtra: true }, { faOptional: true },
+  { extraOff: true, sunExtra: true }, { extraOff: true, faOptional: true },
+  { sunExtra: true, faOptional: true }, { extraOff: true, sunExtra: true, faOptional: true }
+];
 // meta da Limpeza: no máximo 1 pessoa de folga por dia, ou seja, sempre (nº da Limpeza − 1) disponíveis
 // (3 pessoas → pelo menos 2; 4 pessoas → pelo menos 3...). Vale para o maior número de dias possível.
 function genCleanMinFor(n){ return Math.max(0, n - 1); }
@@ -3719,15 +3741,22 @@ function genSolveOnce(cfg, rng){
   const isRamp = new Array(N).fill(false);
   (cfg.rampIdx || []).forEach(i => { isRamp[i] = true; });
   const rampOff = new Int32Array(D); // quantas pessoas das rampas estão de folga em cada dia
+  // "Pool" = quem conta na linha "Disponíveis" da tabela (rampas; sem rampas, todo mundo). Só na geração completa.
+  const isPool = new Array(N).fill(false);
+  if(!cfg.append) (cfg.poolIdx || []).forEach(i => { isPool[i] = true; });
+  const poolOff = new Int32Array(D);
+  // nível "normal" de folgas por dia no grupo Disponíveis (ex.: 3 de folga = 9 disponíveis); acima disso o dia é "cheio"
+  const poolFloor = (cfg.poolIdx && !cfg.append) ? Math.floor(cfg.poolIdx.reduce((n, k) => n + Math.max(cfg.people[k].K, cfg.people[k].forcedCount), 0) / D) : 0;
+  const exc = new Array(N).fill(null); // exceções controladas usadas por pessoa
 
   function removePerson(i){
     const a = offs[i]; if(!a) return;
-    for(let d = 0; d < D; d++) if(a[d]){ load[d]--; if(!kindOf[i]) regLoad[d]--; if(isClean[i]) cleanOff[d]--; if(isRamp[i]) rampOff[d]--; personGroups[i].forEach(g => groupCnt[g][d]--); }
+    for(let d = 0; d < D; d++) if(a[d]){ load[d]--; if(!kindOf[i]) regLoad[d]--; if(isClean[i]) cleanOff[d]--; if(isRamp[i]) rampOff[d]--; if(isPool[i]) poolOff[d]--; personGroups[i].forEach(g => groupCnt[g][d]--); }
     offs[i] = null;
   }
   function addPerson(i, a){
     offs[i] = a;
-    for(let d = 0; d < D; d++) if(a[d]){ load[d]++; if(!kindOf[i]) regLoad[d]++; if(isClean[i]) cleanOff[d]++; if(isRamp[i]) rampOff[d]++; personGroups[i].forEach(g => groupCnt[g][d]++); }
+    for(let d = 0; d < D; d++) if(a[d]){ load[d]++; if(!kindOf[i]) regLoad[d]++; if(isClean[i]) cleanOff[d]++; if(isRamp[i]) rampOff[d]++; if(isPool[i]) poolOff[d]++; personGroups[i].forEach(g => groupCnt[g][d]++); }
   }
   // MODO RÍGIDO: usa só o nível 0 das regras (nada é afrouxado em silêncio).
   // Se a pessoa não tem padrão possível, devolve null e a geração é recusada.
@@ -3738,6 +3767,7 @@ function genSolveOnce(cfg, rng){
       // para não criar dia com muita gente de folga ao lado de dia com pouca.
       // operador: peso alto e olha só o pessoal comum (folga onde há mais gente disponível)
       let lv = kindOf[i] === 'lead' ? load[d] : regLoad[d];
+      if(isPool[i]) lv = poolOff[d]; // quem conta em "Disponíveis" equilibra pela contagem de "Disponíveis" mesmo
       if(cfg.append && cfg.unavCount && isRamp[i]){
         // Indisponíveis contam como ausentes. Novato que entra já trabalhando nesses dias suprime a falta
         // (só o necessário: depois que a falta está coberta, o resto da turma novata fica livre).
@@ -3753,8 +3783,23 @@ function genSolveOnce(cfg, rng){
           lv += missing;
         }
       }
-      const wt = (cfg.append || kindOf[i] === 'op') ? 400 : 40;
+      const wt = (cfg.append || kindOf[i] === 'op') ? 400 : (isPool[i] ? 120 : 40);
       let c = wt * (2 * lv + 1); // equilibra a carga entre os dias
+      if(isPool[i]){
+        // Dias parecidos ficam lado a lado: evita "10, 8, 10" (um dia cheio colado num vazio). Quem folga
+        // onde os vizinhos já têm menos gente de folga paga mais; onde os vizinhos têm mais, paga menos.
+        let nbp = 0;
+        for(const [e, w] of [[d - 1, 1], [d + 1, 1], [d - 2, 0.5], [d + 2, 0.5]]){
+          if(e >= 0 && e < D) nbp += w * (2 * (poolOff[d] - poolOff[e]) + 1);
+        }
+        c += 60 * nbp;
+        // dias "cheios" (mais gente de folga que o normal) não ficam colados um no outro
+        if(!cfg.append && poolOff[d] + 1 > poolFloor){
+          for(const [e, w] of [[d - 1, 1], [d + 1, 1], [d - 2, 0.4], [d + 2, 0.4]]){
+            if(e >= 0 && e < D && poolOff[e] > poolFloor) c += 900 * w;
+          }
+        }
+      }
       if(!cfg.append){
         // e também entre dias vizinhos: evita uma metade do mês toda mais vazia que a outra
         let nb = 0, cn = 0;
@@ -3775,6 +3820,7 @@ function genSolveOnce(cfg, rng){
         if(d >= s0 && d < s0 + 5) c += 800; // só uma preferência leve: se a escala ficar melhor, ele trabalha até 5 dias
       }
       if(load[d] + 1 > cfg.M) c += 50000;             // passou do limite por dia
+      if(isPool[i] && cfg.poolMax != null && poolOff[d] + 1 > cfg.poolMax) c += 50000 * (poolOff[d] + 1 - cfg.poolMax); // abaixo do mínimo de disponíveis
       if(cfg.boost && cfg.boost[d] && isRamp[i]){      // dia de maior demanda: o mínimo de disponíveis nas rampas tem prioridade
         c += 600;
         if(rampOff[d] + 1 > cfg.boostMax[d]) c += 55000 * (rampOff[d] + 1 - cfg.boostMax[d]); // acima do limite por dia (50000), abaixo das restrições de grupo (60000)
@@ -3812,7 +3858,24 @@ function genSolveOnce(cfg, rng){
       costOff[d] = c;
     }
     const Pi = cfg.people[i];
-    const pat = Pi.isNew ? genBestPatternFrom(Pi, cfg, costOff, Pi.startDay || 0) : (Pi.flex ? genBestPatternFrom(Pi, cfg, costOff, 0) : genBestPattern(Pi, cfg, costOff, 0));
+    let pat;
+    exc[i] = null;
+    if(Pi.isNew) pat = genBestPatternFrom(Pi, cfg, costOff, Pi.startDay || 0);
+    else if(Pi.flex) pat = genBestPatternFrom(Pi, cfg, costOff, 0);
+    else{
+      pat = genBestPattern(Pi, cfg, costOff, 0);
+      if(!pat && !cfg.append){
+        let extraUsed = 0;
+        exc.forEach((e, k) => { if(k !== i && e && e.extraOff) extraUsed++; });
+        for(const o of GEN_EXC_LADDER){
+          if(o.extraOff && extraUsed >= (cfg.maxExtra == null ? 1 : cfg.maxExtra)) continue; // folga extra: por padrão só 1 pessoa
+          pat = genBestPattern(Pi, cfg, costOff, 0, o);
+          // com a exceção do domingo, dois pares de folga podem virar "2 FAs" aos olhos da regra: descarta e tenta a próxima
+          if(pat && Pi.faMode === 'must' && !o.faOptional && genFaFirstDays(pat, cfg.dows).length > 1) pat = null;
+          if(pat){ exc[i] = o; break; }
+        }
+      }
+    }
     if(!pat) return null;
     addPerson(i, pat);
     return pat;
@@ -3827,7 +3890,7 @@ function genSolveOnce(cfg, rng){
     if(!place(i, 40)) return { fail: true, person: i };
   }
 
-  for(let round = 0; round < 8; round++){
+  for(let round = 0; round < (cfg.append ? 8 : 14); round++){
     let changed = false;
     const idx = order.slice();
     for(let k = idx.length - 1; k > 0; k--){ const j = Math.floor(rng() * (k + 1)); [idx[k], idx[j]] = [idx[j], idx[k]]; }
@@ -3841,10 +3904,24 @@ function genSolveOnce(cfg, rng){
     if(!changed) break;
   }
 
-  const issues = genValidate(cfg, offs);
+  const issues = genValidate(cfg, offs, exc);
   let balance = 0;
   for(let d = 0; d < D; d++){
     balance += load[d] * load[d] + 3 * regLoad[d] * regLoad[d];
+    if(cfg.poolIdx && !cfg.append){
+      balance += 6 * poolOff[d] * poolOff[d]; // "Disponíveis" o mais parecido possível de um dia para o outro
+      // Cada pessoa folga só 1 domingo no mês, então os domingos naturalmente ficam com mais gente disponível.
+      // Desempate: se algum dia precisa sobrar gente, que seja o domingo, não um dia de semana.
+      if(cfg.dows[d] !== 0 && poolOff[d] < poolFloor) balance += 400 * (poolFloor - poolOff[d]) * (poolFloor - poolOff[d]);
+      // dias vizinhos com quantidades muito diferentes (ex.: 10, 8, 10) pesam: os dias fora do normal ficam espaçados
+      if(d + 1 < D) balance += 45 * (poolOff[d] - poolOff[d + 1]) * (poolOff[d] - poolOff[d + 1]);
+      if(d + 2 < D) balance += 15 * (poolOff[d] - poolOff[d + 2]) * (poolOff[d] - poolOff[d + 2]);
+      // dois dias cheios seguidos (ou com 1 dia no meio) pesam: os dias com mais gente de folga ficam espaçados
+      if(poolOff[d] > poolFloor){
+        if(d + 1 < D && poolOff[d + 1] > poolFloor) balance += 700;
+        if(d + 2 < D && poolOff[d + 2] > poolFloor) balance += 250;
+      }
+    }
     if(cfg.floor && load[d] < cfg.floor) balance += 6000 * (cfg.floor - load[d]);
   }
   let cleanPen = 0;
@@ -3884,7 +3961,8 @@ function genSolveOnce(cfg, rng){
     }
     coverPen += 150 * run * run;
   });
-  return { offs, issues, clash, load: Array.from(load), cleanOff: Array.from(cleanOff), score: issues.length * 100000 + clash * 20000 + balance + cleanPen + cleanSunPen + coverPen + boostPen + movePen };
+  const excCount = exc.filter(Boolean).length;
+  return { offs, issues, clash, load: Array.from(load), poolOff: Array.from(poolOff), exc, cleanOff: Array.from(cleanOff), score: issues.length * 100000 + clash * 20000 + excCount * 30000 + exc.filter(e => e && e.extraOff).length * 30000 + balance + cleanPen + cleanSunPen + coverPen + boostPen + movePen };
 }
 
 function genDiffCount(a, b){
@@ -3947,35 +4025,49 @@ function genPrecheckFast(cfg){
       });
     }
   });
-  const total = N * offs;
-  if(total > D * M){
+  const pool = cfg.poolIdx || cfg.people.map((_, i) => i);
+  const R = pool.length;
+  const cap = cfg.poolMax != null ? cfg.poolMax : M; // quantos do grupo "Disponíveis" podem folgar no mesmo dia
+  const maxMin = Math.max(0, R - Math.ceil(R * offs / D)); // maior mínimo que a conta dos dias ainda permite
+  const total = R * offs;
+  if(cfg.poolIdx && total > D * cap){
+    items.push({
+      title: 'Mínimo de pessoas disponíveis por dia',
+      detail: `${R} pessoas × ${offs} folgas = ${total} folgas. Para ter pelo menos ${cfg.minAvail} disponíveis por dia, só ${cap} podem folgar por dia: ${cap} × ${D} dias = ${D * cap}.`,
+      fix: `Diminua “Mínimo de pessoas disponíveis por dia” para ${maxMin} ou menos, ou diminua as folgas por pessoa.`
+    });
+  }else if(!cfg.poolIdx && N * offs > D * M){
     items.push({
       title: 'Limite de pessoas de folga por dia',
-      detail: `${N} pessoas × ${offs} folgas = ${total} folgas, mas ${M} por dia × ${D} dias = ${D * M}.`,
-      fix: `Aumente “Máx. pessoas de folga no mesmo dia” para pelo menos ${Math.ceil(total / D)} ou diminua as folgas por pessoa.`
+      detail: `${N} pessoas × ${offs} folgas = ${N * offs} folgas, mas ${M} por dia × ${D} dias = ${D * M}.`,
+      fix: `Aumente o limite de folgas por dia para pelo menos ${Math.ceil(N * offs / D)} ou diminua as folgas por pessoa.`
     });
   }
   const crowded = [];
   for(let d = 0; d < D; d++){
     let n = 0;
-    cfg.people.forEach(P => { if(P.forced[d]) n++; });
-    if(n > M) crowded.push({ day: d + 1, n });
+    pool.forEach(i => { if(cfg.people[i].forced[d]) n++; });
+    if(n > cap) crowded.push({ day: d + 1, n });
   }
   if(crowded.length){
     const c = crowded[0];
     items.push({
       title: 'Pedidos de folga no mesmo dia',
-      detail: `no dia ${c.day}, ${c.n} pessoas pediram folga e o limite é ${M} por dia${crowded.length > 1 ? ` (e mais ${crowded.length - 1} dia(s) assim)` : ''}.`,
-      fix: `Aumente o máximo por dia para ${Math.max(...crowded.map(x => x.n))} ou mude alguns pedidos.`
+      detail: cfg.poolIdx
+        ? `no dia ${c.day}, ${c.n} pessoas pediram folga e com mínimo de ${cfg.minAvail} disponíveis só ${cap} podem folgar${crowded.length > 1 ? ` (e mais ${crowded.length - 1} dia(s) assim)` : ''}.`
+        : `no dia ${c.day}, ${c.n} pessoas pediram folga e o limite é ${M} por dia${crowded.length > 1 ? ` (e mais ${crowded.length - 1} dia(s) assim)` : ''}.`,
+      fix: cfg.poolIdx
+        ? `Diminua o mínimo de disponíveis para ${Math.max(0, R - Math.max(...crowded.map(x => x.n)))} ou menos, ou mude alguns pedidos.`
+        : `Aumente o máximo por dia para ${Math.max(...crowded.map(x => x.n))} ou mude alguns pedidos.`
     });
   }
   const sundays = cfg.dows.filter(w => w === 0).length;
-  const needSun = cfg.people.reduce((s, P) => s + (P.sunRule ? Math.max(1, P.forcedSundays) : 0), 0);
-  if(sundays && needSun > sundays * M){
+  const needSun = pool.reduce((s, i) => s + (cfg.people[i].sunRule ? Math.max(1, cfg.people[i].forcedSundays) : 0), 0);
+  if(sundays && needSun > sundays * cap){
     items.push({
       title: 'Domingos de folga',
-      detail: `${needSun} domingos de folga são necessários (1 por pessoa), mas o mês tem ${sundays} domingos × ${M} por dia = ${sundays * M}.`,
-      fix: `Aumente o máximo por dia para pelo menos ${Math.ceil(needSun / sundays)}.`
+      detail: `${needSun} domingos de folga são necessários (1 por pessoa), mas o mês tem ${sundays} domingos e só ${cap} pessoa${cap === 1 ? '' : 's'} pode${cap === 1 ? '' : 'm'} folgar por dia: ${sundays * cap}.`,
+      fix: cfg.poolIdx ? `Diminua o mínimo de disponíveis para ${Math.max(0, R - Math.ceil(needSun / sundays))} ou menos.` : `Aumente o máximo por dia para pelo menos ${Math.ceil(needSun / sundays)}.`
     });
   }
   return items;
@@ -4149,11 +4241,14 @@ async function genDiagnoseAppend(cfg, seed){
 
 async function genDiagnoseRun(cfg, bad, seed){
   const items = [];
-  const generic = { title: 'Não encontrei uma combinação válida', detail: 'Com esses filtros juntos, nenhuma escala passou em todas as regras.', fix: 'Diminua as folgas por pessoa, tire pedidos ou restrições, ou aumente o máximo de pessoas de folga por dia.' };
+  const generic = { title: 'Não encontrei uma combinação válida', detail: 'Com esses filtros juntos, nenhuma escala passou em todas as regras.', fix: 'Diminua as folgas por pessoa, tire pedidos ou restrições, ou diminua o mínimo de pessoas disponíveis por dia.' };
   if(!bad) return [generic];
   const quick = async c => (await genRun(c, seed + 7, { want: 1, maxTries: 10, budget: 1200 })).options.length > 0;
   const over = [];
-  for(let d = 0; d < cfg.D; d++) if(bad.load[d] > cfg.M) over.push(d + 1);
+  for(let d = 0; d < cfg.D; d++){
+    const n = (bad.poolOff && cfg.poolMax != null) ? bad.poolOff[d] : bad.load[d];
+    if(n > (cfg.poolMax != null ? cfg.poolMax : cfg.M)) over.push(d + 1);
+  }
   const conflicts = cfg.groups.map(g => {
     let n = 0;
     for(let d = 0; d < cfg.D; d++){ const tg = g.filter(i => bad.offs[i][d]); if(tg.length >= 2 && tg.some(i => !cfg.people[i].frozen)) n++; }
@@ -4162,14 +4257,14 @@ async function genDiagnoseRun(cfg, bad, seed){
   const rest = bad.issues.filter(t => !/^Dia \d+:/.test(t) && !/folgam juntos/.test(t));
 
   if(over.length){
-    let okM = null;
-    for(let j = 1; j <= 3 && !okM; j++){
-      if(await quick(Object.assign({}, cfg, { M: cfg.M + j }))) okM = cfg.M + j;
+    let okMin = null;
+    for(let j = 1; j <= 3 && !okMin && cfg.minAvail - j >= 0; j++){
+      if(await quick(genApplyMinAvail(cfg, cfg.minAvail - j))) okMin = cfg.minAvail - j;
     }
     items.push({
-      title: 'Limite de pessoas de folga por dia',
-      detail: `com no máximo ${cfg.M} por dia, não consegui encaixar todo mundo (ex.: dia ${over.slice(0, 3).join(', ')}).`,
-      fix: okM ? `Com ${okM} pessoas por dia a escala sai. Aumente “Máx. pessoas de folga no mesmo dia”.` : 'Aumente o máximo por dia ou diminua as folgas por pessoa.'
+      title: 'Mínimo de pessoas disponíveis por dia',
+      detail: `para ter sempre pelo menos ${cfg.minAvail} disponíveis, não consegui encaixar todo mundo (ex.: dia ${over.slice(0, 3).join(', ')}).`,
+      fix: okMin != null ? `Com mínimo de ${okMin} a escala sai. Diminua “Mínimo de pessoas disponíveis por dia”.` : 'Diminua o mínimo de disponíveis por dia ou as folgas por pessoa.'
     });
   }
   for(const c of conflicts.slice(0, 3)){
@@ -4178,7 +4273,7 @@ async function genDiagnoseRun(cfg, bad, seed){
     items.push({
       title: `Restrição ${nm}`,
       detail: `não consegui evitar que folguem no mesmo dia (${c.n} dia${c.n > 1 ? 's' : ''}) respeitando as outras regras.`,
-      fix: ok ? 'Sem essa restrição a escala sai. Remova-a no passo “Restrições” ou libere mais folgas por dia.' : 'Remova essa restrição ou aumente o máximo de pessoas de folga por dia.'
+      fix: ok ? 'Sem essa restrição a escala sai. Remova-a no passo “Restrições” ou diminua o mínimo de disponíveis por dia.' : 'Remova essa restrição ou diminua o mínimo de pessoas disponíveis por dia.'
     });
   }
   if(rest.length) items.push({ title: 'Outras regras', detail: rest.slice(0, 3).join('; ') + '.', fix: 'Revise os pedidos de folga e as folgas por pessoa.' });
@@ -4186,8 +4281,8 @@ async function genDiagnoseRun(cfg, bad, seed){
   const works = [];
   const tryFix = async (label, c) => { if(await quick(c)) works.push(label); };
   const withK = (c, k) => Object.assign({}, c, { rules: Object.assign({}, c.rules, { offs: k }), people: c.people.map(P => Object.assign({}, P, { K: k })) });
-  if(cfg.M < 8) await tryFix(`subir “Máx. pessoas de folga no mesmo dia” para ${cfg.M + 1}`, Object.assign({}, cfg, { M: cfg.M + 1 }));
-  if(cfg.M + 1 < 8) await tryFix(`subir o máximo por dia para ${cfg.M + 2}`, Object.assign({}, cfg, { M: cfg.M + 2 }));
+  if(cfg.poolIdx && cfg.minAvail > 0) await tryFix(`baixar “Mínimo de pessoas disponíveis por dia” para ${cfg.minAvail - 1}`, genApplyMinAvail(cfg, cfg.minAvail - 1));
+  if(cfg.poolIdx && cfg.minAvail > 1) await tryFix(`baixar o mínimo de disponíveis para ${cfg.minAvail - 2}`, genApplyMinAvail(cfg, cfg.minAvail - 2));
   const k0 = cfg.rules.offs;
   if(k0 > MIN_OFF_DAYS_PER_MONTH) await tryFix(`baixar “Folgas por pessoa” para ${k0 - 1}`, withK(cfg, k0 - 1));
   if(cfg.people.some(P => P.faMode === 'must')) await tryFix('desligar a folga agrupada (FA) de quem precisa dela este mês', Object.assign({}, cfg, { people: cfg.people.map(P => P.faMode === 'must' ? Object.assign({}, P, { faMode: 'never' }) : P) }));
@@ -4201,9 +4296,9 @@ async function genDiagnoseRun(cfg, bad, seed){
   if(cfg.boost) await tryFix('tirar os dias de maior demanda', Object.assign({}, cfg, { boost: null }));
   if(works.length){
     items.push({ title: 'O que mudar para a escala sair', detail: 'Testei uma mudança de cada vez e estas funcionam:', fix: works.map(w => '• ' + w).join('\n') });
-  }else if(cfg.M < 8 && k0 > MIN_OFF_DAYS_PER_MONTH){
-    const both = await quick(Object.assign(withK(cfg, k0 - 1), { M: cfg.M + 1 }));
-    items.push({ title: 'O que mudar para a escala sair', detail: 'Nenhuma mudança sozinha resolveu.', fix: both ? `Combinando: máximo por dia ${cfg.M + 1} e folgas por pessoa ${k0 - 1}, a escala sai.` : 'Combine várias: aumente o máximo por dia, baixe as folgas por pessoa e tire restrições ou pedidos.' });
+  }else if(cfg.poolIdx && cfg.minAvail > 0 && k0 > MIN_OFF_DAYS_PER_MONTH){
+    const both = await quick(genApplyMinAvail(withK(cfg, k0 - 1), cfg.minAvail - 1));
+    items.push({ title: 'O que mudar para a escala sair', detail: 'Nenhuma mudança sozinha resolveu.', fix: both ? `Combinando: mínimo de disponíveis ${cfg.minAvail - 1} e folgas por pessoa ${k0 - 1}, a escala sai.` : 'Combine várias: diminua o mínimo de disponíveis, baixe as folgas por pessoa e tire restrições ou pedidos.' });
   }
   return items.length ? items : [generic];
 }
@@ -4235,12 +4330,40 @@ function genGroupOf(p){
 }
 function genSelectedPeople(){ return sortPeople(state.people.filter(p => gen.selected.has(p.id))); }
 function genMonthName(){ return MONTHS[gen.month]; }
-function genAutoM(){
-  const N = genSelectedPeople().length;
+// "Disponíveis" = Porão, Limpeza e Triagem (igual à linha da tabela); equipe sem essas funções: todo mundo.
+function genPoolCount(){ return genRampPeople().length; }
+// Padrão: o mais apertado que a média do mês permite (ex.: 12 pessoas e 8 folgas → média de 8,9 por dia → mínimo 8).
+function genAutoMinAvail(){
+  const R = genPoolCount();
   const D = genDayInfo(gen.year, gen.month).D;
-  return Math.max(1, Math.ceil(N * gen.rules.offs / D) + 1);
+  let a = R - Math.ceil(R * gen.rules.offs / D);
+  // dias em que várias pessoas pediram folga: o mínimo automático já abre espaço para esses pedidos
+  const ramp = new Set(genRampPeople().map(p => p.id)), per = {};
+  Object.keys(gen.requests || {}).forEach(pid => {
+    if(!gen.selected.has(pid) || !ramp.has(pid)) return;
+    gen.requests[pid].forEach(day => { per[day] = (per[day] || 0) + 1; });
+  });
+  const mx = Math.max(0, ...Object.values(per));
+  a = Math.min(a, R - mx);
+  return Math.max(0, a);
 }
-function genCurrentM(){ return gen.rules.maxPerDay != null ? gen.rules.maxPerDay : genAutoM(); }
+// Cópia da config com outro mínimo de disponíveis (usado no diagnóstico e na redução automática)
+function genApplyMinAvail(cfg, v){
+  const R = (cfg.poolIdx || []).length;
+  const minAvail = Math.max(0, v), poolMax = Math.max(0, R - minAvail);
+  const M = poolMax + (cfg.people.length - R);
+  return Object.assign({}, cfg, { minAvail, poolMax, M, floor: Math.max(0, Math.min(M - 1, cfg.floor)) });
+}
+function genCurrentMinAvail(){
+  const R = genPoolCount();
+  return gen.rules.minAvail != null ? genClamp(gen.rules.minAvail, 0, R) : genAutoMinAvail();
+}
+// Teto de folgas por dia (para as outras partes do gerador): quem conta em "Disponíveis" só pode folgar
+// (total − mínimo) por dia; Líder e Operador não entram nessa conta.
+function genCurrentM(){
+  const N = genSelectedPeople().length, R = genPoolCount();
+  return Math.max(1, (R - genCurrentMinAvail()) + (N - R));
+}
 
 // ---- rascunho (fica salvo neste aparelho) ----
 const GEN_DRAFT_KEY = 'escalaGenDraft';
@@ -4293,7 +4416,7 @@ function genRestoreDraft(d){
   gen.rules = {
     offs: genClamp(r.offs || 8, MIN_OFF_DAYS_PER_MONTH, MAX_OFF_DAYS_PER_MONTH), maxWork: genClamp(r.maxWork || 5, 3, 7),
     maxSun: genClamp(r.maxSun || 5, 2, 8),
-    maxPerDay: Number.isInteger(r.maxPerDay) ? Math.max(1, r.maxPerDay) : null
+    minAvail: Number.isInteger(r.minAvail) ? Math.max(0, r.minAvail) : null
   };
   gen.step = genDraftStep(d);
 }
@@ -4317,7 +4440,7 @@ function genOpen(){
     step: 0, dir: 1, year: calYear, month: calMonth,
     selected: new Set(rosterIds.length ? rosterIds : state.people.map(p => p.id)),
     requests: {}, boost: new Set(), boostMax: {}, fixed: [], faLast: new Set(), savedOff: {}, extraGroups: [], draft: null, openReq: null,
-    rules: { offs: 8, maxWork: 5, maxSun: 5, maxPerDay: null },
+    rules: { offs: 8, maxWork: 5, maxSun: 5, minAvail: null },
     result: null, runToken: 0,
     mode: 'full', appendSel: new Set(), appendStart: 1, appendOffs: null, appendM: null, appendFa: {}
   };
@@ -4464,6 +4587,7 @@ function genBuildConfig(){
   return {
     year: gen.year, month: gen.month, D, dows, people: cfgPeople, groups, cleanIdx,
     boost: boost.some(Boolean) ? boost : null, rampIdx, boostMax,
+    poolIdx: rampIdx, minAvail: genCurrentMinAvail(), poolMax: Math.max(0, rampIdx.length - genCurrentMinAvail()),
     W: GEN_MAX_WORK, SW: gen.rules.maxSun, M: genCurrentM(),
     // o limite escolhido é a meta: pode ter dia com 1 a menos, mas nunca muito abaixo disso
     floor: Math.max(0, Math.min(genCurrentM() - 1, Math.floor(cfgPeople.reduce((n, P) => n + Math.max(P.K, P.forcedCount), 0) / D))),
@@ -4837,6 +4961,14 @@ function genStep3(){
 }
 
 // Passo 5 — regras
+function genMinAvailHint(){
+  const R = genPoolCount(), K = gen.rules.offs;
+  const D = genDayInfo(gen.year, gen.month).D;
+  if(!R) return '';
+  const avg = (R - R * K / D);
+  const avgTxt = (Math.round(avg * 10) / 10).toString().replace('.', ',');
+  return `Conta Porão, Limpeza e Triagem, igual à linha “Disponíveis” da tabela. Com ${R} pessoas e ${K} folgas, a média fica em ${avgTxt} por dia. Não precisa ser sempre esse número: o gerador tenta deixar todos os dias parecidos e só chega no mínimo quando não tem como evitar.`;
+}
 function genStep4(){
   const r = gen.rules;
   const stepper = (key, val) => `<div class="gen-stepper">
@@ -4844,12 +4976,13 @@ function genStep4(){
     </div>`;
   return `${genImpossibleHtml()}${genBoostWarnHtml()}
     <div class="gen-rule">
-      <div class="rtext"><div class="rtitle">Folgas por pessoa</div><div class="rhint">Cada pessoa recebe exatamente esse número.</div></div>
+      <div class="rtext"><div class="rtitle">Folgas por pessoa (mínimo)</div><div class="rhint">Ninguém fica com menos que isso. Só se for preciso para fechar a escala, 1 pessoa pode ficar com 1 folga a mais (nunca mais que isso), e a tela avisa quem.</div></div>
       ${stepper('offs', r.offs)}
     </div>
     <div class="gen-rule">
-      <div class="rtext"><div class="rtitle">Máx. pessoas de folga no mesmo dia</div></div>
-      ${stepper('maxPerDay', genCurrentM())}
+      <div class="rtext"><div class="rtitle">Mínimo de pessoas disponíveis por dia</div>
+        <div class="rhint">${genMinAvailHint()}</div></div>
+      ${stepper('minAvail', genCurrentMinAvail())}
     </div>`;
 }
 
@@ -4916,7 +5049,8 @@ function genTableHtml(cfg, sol){
       if(P.unav && P.unav[d]) return;
       if(!sol.offs[i][d]) avail++;
     });
-    foot += `<td class="${sol.load[d] > cfg.M ? 'over' : ''} ${d < pastCut ? 'past' : ''} ${d === todayIdx ? 'today' : ''} ${(dows[d] === 0 || dows[d] === 6) ? 'wknd' : ''}">${avail}</td>`;
+    const belowMin = cfg.minAvail != null && cfg.poolIdx ? (avail < cfg.minAvail) : sol.load[d] > cfg.M;
+    foot += `<td class="${belowMin ? 'over' : ''} ${d < pastCut ? 'past' : ''} ${d === todayIdx ? 'today' : ''} ${(dows[d] === 0 || dows[d] === 6) ? 'wknd' : ''}">${avail}</td>`;
   }
   foot += `<td></td></tr>`;
   // linha extra: quantas pessoas da Limpeza estão de folga em cada dia
@@ -4953,6 +5087,23 @@ function genOptionInner(i, noAnim){
   const maxLoad = Math.max(...sol.load);
   const withFa = cfg.people.filter((P, k) => genFaFirstDays(sol.offs[k], cfg.dows).length > 0).length;
   let meta = `<div class="gen-opt-meta">No máximo ${maxLoad} pessoa${maxLoad > 1 ? 's' : ''} de folga no mesmo dia · ${withFa} com FA</div>`;
+  if(sol.poolOff && cfg.poolIdx && !cfg.append){
+    const R = cfg.poolIdx.length;
+    const av = sol.poolOff.map(n => R - n);
+    const lo = Math.min(...av), hi = Math.max(...av);
+    meta = `<div class="gen-opt-meta">Disponíveis por dia: ${lo === hi ? lo : `de ${lo} a ${hi}`} (mínimo pedido: ${cfg.minAvail}) · ${withFa} com FA</div>`;
+  }
+  if(gen.result && gen.result.note) meta += `<div class="gen-opt-meta" style="color:var(--amber);">${genEsc(gen.result.note)}</div>`;
+  const excList = [];
+  (sol.exc || []).forEach((e, k) => {
+    if(!e) return;
+    const why = [];
+    if(e.extraOff) why.push(`ficou com ${cfg.rules.offs + 1} folgas, 1 a mais que o mínimo de ${cfg.rules.offs} (foi o único jeito de não passar de 5 dias seguidos)`);
+    if(e.sunExtra) why.push('ficou com 2 domingos de folga (as regras dele(a) não fecharam com só 1)');
+    if(e.faOptional) why.push('ficou sem FA neste mês (as regras dele(a) não fecharam com FA)');
+    excList.push(`<div class="gen-opt-meta" style="color:var(--amber);"><b>${genEsc(cfg.people[k].name)}</b>: ${why.join(' e ')}</div>`);
+  });
+  if(excList.length) meta += `<div class="gen-opt-meta" style="color:var(--amber);"><b>Exceção${excList.length > 1 ? 'ões' : ''} necessária${excList.length > 1 ? 's' : ''} para fechar a escala sem passar de 5 dias seguidos e sem mexer nas 8 folgas:</b></div>` + excList.join('');
   if(cfg.append){
     const moved = [];
     cfg.people.forEach((P, k) => {
@@ -5016,7 +5167,7 @@ function genOptionInner(i, noAnim){
           </div>`;
         }).join('')}
       </div></div>`
-    : `<div class="gen-verdict ok"><span class="vicon">✓</span><div><div class="vtitle">Todas as regras foram respeitadas</div></div></div>`;
+    : `<div class="gen-verdict ok"><span class="vicon">✓</span><div><div class="vtitle">${excList.length ? `Regras respeitadas, com ${excList.length} exceção${excList.length > 1 ? 'ões' : ''} avisada${excList.length > 1 ? 's' : ''} abaixo` : 'Todas as regras foram respeitadas'}</div></div></div>`;
   return `${verdict}
     ${meta}
     <div class="gen-table-wrap ${noAnim ? 'noanim' : ''}">${genTableHtml(cfg, sol)}</div>${genLegendHtml()}`;
@@ -5121,8 +5272,8 @@ function genMoveProblems(sol, pi, from, to){
   if(P.forced && P.forced[from]) return [`${P.name}: o dia ${from + 1} é uma folga pedida ou fixa e não pode sair do lugar.`];
   const offs2 = sol.offs.map(a => a.slice());
   offs2[pi][from] = false; offs2[pi][to] = true;
-  const before = genValidate(cfg, sol.offs);
-  const after = genValidate(cfg, offs2);
+  const before = genValidate(cfg, sol.offs, sol.exc);
+  const after = genValidate(cfg, offs2, sol.exc);
   const problems = after.filter(x => !before.includes(x));
   if(cfg.softGroups){
     cfg.groups.forEach(g => {
@@ -5876,8 +6027,28 @@ async function genGenerate(animate){
         if(!gen || token !== gen.runToken) return;
         if(run3.options.length){ run = run3; usedCfg = fcfg; }
       }
+      let note = null;
+      if(!run.options.length && !append){
+        // com no máximo 1 pessoa com folga extra não fechou: libera até 4 pessoas com 1 folga a mais (nunca 2 a mais)
+        genSetLoadingSub('Encaixando com 1 folga a mais para mais pessoas…');
+        const cx = Object.assign({}, cfg, { maxExtra: 4 });
+        const rx = await genRun(cx, seed + 53, { want: 3 });
+        if(!gen || token !== gen.runToken) return;
+        if(rx.options.length){ run = rx; usedCfg = cx; note = 'Para fechar a escala, mais de uma pessoa precisou de 1 folga a mais que o mínimo (marcadas abaixo).'; }
+      }
+      if(!run.options.length && !append && cfg.poolIdx){
+        // o mínimo escolhido não coube (ex.: várias pessoas que vêm de 5 dias seguidos precisam folgar no mesmo dia):
+        // baixa de 1 em 1 (até 2) e avisa na tela com o número que realmente saiu
+        for(let lower = 1; lower <= 4 && !run.options.length && cfg.minAvail - lower >= 0; lower++){
+          genSetLoadingSub(`Ajustando o mínimo de disponíveis para ${cfg.minAvail - lower}…`);
+          const c2 = genApplyMinAvail(cfg, cfg.minAvail - lower);
+          const r2 = await genRun(c2, seed + 41 + lower, { want: 3 });
+          if(!gen || token !== gen.runToken) return;
+          if(r2.options.length){ run = r2; usedCfg = c2; note = `Não coube com pelo menos ${cfg.minAvail} disponíveis por dia (pedidos de folga e dias seguidos de trabalho do mês anterior pedem mais gente de folga em alguns dias). A escala saiu com mínimo de ${c2.minAvail}.`; }
+        }
+      }
       if(run.options.length){
-        result = { cfg: usedCfg, options: run.options, active: 0, error: null };
+        result = { cfg: usedCfg, options: run.options, active: 0, error: null, note };
       }else{
         genSetLoadingSub('Analisando o que está impedindo…');
         const items = append ? await genDiagnoseAppend(cfg, seed) : await genDiagnoseRun(cfg, run.bestBad, seed);
@@ -6156,9 +6327,8 @@ function genGo(step, dir){
         gen.appendOffs = genClamp(genAppendOffsVal() + dlt, 1, 9);
       }else if(key === 'appendM'){
         gen.appendM = genClamp(genAppendMVal() + dlt, 1, 8);
-      }else if(key === 'maxPerDay'){
-        const N = Math.max(1, genSelectedPeople().length);
-        gen.rules.maxPerDay = genClamp(genCurrentM() + dlt, 1, N);
+      }else if(key === 'minAvail'){
+        gen.rules.minAvail = genClamp(genCurrentMinAvail() + dlt, 0, Math.max(1, genPoolCount()));
       }else if(limits[key]){
         gen.rules[key] = genClamp(gen.rules[key] + dlt, limits[key][0], limits[key][1]);
       }
@@ -6194,7 +6364,7 @@ function genGo(step, dir){
     else if(act === 'optPick'){ genShowOption(parseInt(el.dataset.i, 10)); }
     else if(act === 'expand'){ genOpenFull(); }
     else if(act === 'autoM'){
-      gen.rules.maxPerDay = null;
+      gen.rules.minAvail = null;
       genRender(false);
     }
   };
@@ -6710,7 +6880,7 @@ loadState();
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261210-224039';
+const APP_BUILD = '20261217-035346';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
