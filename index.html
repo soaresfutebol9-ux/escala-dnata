@@ -3670,15 +3670,13 @@ function genClashExplain(cfg, g){
 }
 
 const GEN_MAX_WORK = 5; // regra fixa: no máximo 5 dias seguidos trabalhando
-// Último recurso quando as regras de UMA pessoa não fecham juntas (ex.: pedido de folga num domingo tardio +
-// regra do domingo + FA): tenta primeiro 1 domingo de folga a mais, depois tirar a FA obrigatória do mês.
+// Último recurso quando as regras de UMA pessoa não fecham juntas: tenta primeiro 1 folga a mais, depois tirar a
+// FA obrigatória do mês (o domingo de folga é sempre só 1).
 // extraOff = 1 folga a mais (nunca 2 a mais). Nunca mexe nos 5 dias seguidos nem deixa alguém com menos folgas que o mínimo.
 // Sempre aparece como aviso no resultado.
 const GEN_EXC_LADDER = [
-  { extraOff: true }, { sunExtra: true }, { faOptional: true },
-  { extraOff: true, sunExtra: true }, { extraOff: true, faOptional: true },
-  { sunExtra: true, faOptional: true }, { extraOff: true, sunExtra: true, faOptional: true }
-];
+  { extraOff: true }, { faOptional: true }, { extraOff: true, faOptional: true }
+]; // nunca um 2º domingo de folga: cada pessoa só tem direito a 1 domingo no mês
 // meta da Limpeza: no máximo 1 pessoa de folga por dia, ou seja, sempre (nº da Limpeza − 1) disponíveis
 // (3 pessoas → pelo menos 2; 4 pessoas → pelo menos 3...). Vale para o maior número de dias possível.
 function genCleanMinFor(n){ return Math.max(0, n - 1); }
@@ -4017,10 +4015,19 @@ function genPrecheckFast(cfg){
     if(P.forcedCount > offs + 1){
       items.push({
         title: P.name,
-        detail: `pediu mais dias de folga do que o mínimo de folgas por pessoa permite.`,
+        detail: `pediu mais folgas do que o permitido.`,
         fix: P.forcedCount <= 9
-          ? `Aumente “Folgas por pessoa” ou tire alguns pedidos dessa pessoa.`
-          : `Tire pedidos dessa pessoa: o máximo permitido é 9 folgas no mês.`
+          ? `Aumente as folgas por pessoa ou tire pedidos.`
+          : `Tire pedidos: o máximo é 9 folgas no mês.`
+      });
+    }
+  });
+  cfg.people.forEach(P => {
+    if(P.sunRule && P.forcedSundays > 1){
+      items.push({
+        title: P.name,
+        detail: 'pediu mais de 1 domingo de folga. O limite é 1 por mês.',
+        fix: `Deixe só 1 domingo pedido.`
       });
     }
   });
@@ -4032,8 +4039,8 @@ function genPrecheckFast(cfg){
   if(cfg.poolIdx && total > D * cap){
     items.push({
       title: 'Mínimo de pessoas disponíveis por dia',
-      detail: `com esse mínimo de pessoas disponíveis por dia não sobra espaço para todo mundo folgar.`,
-      fix: `Diminua “Mínimo de pessoas disponíveis por dia” para ${maxMin} ou menos, ou diminua as folgas por pessoa.`
+      detail: `esse mínimo não deixa espaço para todas as folgas.`,
+      fix: `Diminua o mínimo para ${maxMin} ou menos, ou as folgas por pessoa.`
     });
   }else if(!cfg.poolIdx && N * offs > D * M){
     items.push({
@@ -4053,10 +4060,10 @@ function genPrecheckFast(cfg){
     items.push({
       title: 'Pedidos de folga no mesmo dia',
       detail: cfg.poolIdx
-        ? `gente demais pediu folga no dia ${c.day}${crowded.length > 1 ? ' (e em outros dias também)' : ''} e isso derruba os disponíveis abaixo do mínimo.`
+        ? `pedidos demais de folga no dia ${c.day}${crowded.length > 1 ? ' (e em outros dias)' : ''}.`
         : `no dia ${c.day}, ${c.n} pessoas pediram folga e o limite é ${M} por dia${crowded.length > 1 ? ` (e mais ${crowded.length - 1} dia(s) assim)` : ''}.`,
       fix: cfg.poolIdx
-        ? `Mude alguns pedidos desse dia ou diminua o mínimo de disponíveis.`
+        ? `Mude pedidos desse dia ou diminua o mínimo.`
         : `Aumente o máximo por dia para ${Math.max(...crowded.map(x => x.n))} ou mude alguns pedidos.`
     });
   }
@@ -4065,8 +4072,8 @@ function genPrecheckFast(cfg){
   if(sundays && needSun > sundays * cap){
     items.push({
       title: 'Domingos de folga',
-      detail: `todo mundo precisa folgar 1 domingo, mas com esse mínimo de disponíveis os domingos do mês não comportam todo mundo.`,
-      fix: cfg.poolIdx ? `Diminua o mínimo de pessoas disponíveis por dia.` : `Aumente o limite de folgas por dia.`
+      detail: `os domingos não comportam 1 domingo de folga para cada um com esse mínimo.`,
+      fix: cfg.poolIdx ? `Diminua o mínimo.` : `Aumente o limite de folgas por dia.`
     });
   }
   return items;
@@ -4088,19 +4095,22 @@ function genPrecheckDeep(cfg){
     const noFix = P.forced.map((v, d) => v && !(P.fixedMask && P.fixedMask[d]));
     const sunOf = arr => arr.filter((v, d) => v && cfg.dows[d] === 0).length;
     let detail, fix;
-    if(P.reqMask.some(Boolean) && fits(Object.assign({}, P, { forced: noReq, reqMask: P.reqMask.map(() => false), forcedCount: noReq.filter(Boolean).length, forcedSundays: sunOf(noReq) }))){
-      detail = `os dias que ${P.name} pediu de folga não deixam encaixar as outras folgas sem ele(a) passar de 5 dias seguidos trabalhando.`;
-      fix = `Tire ou mude um dos pedidos de ${P.name}.`;
+    if(P.carrySun > 0 && P.forcedSundays > 0 && fits(Object.assign({}, P, { carrySun: 0 }))){
+      detail = `trabalhou os últimos domingos do mês passado e precisa folgar um domingo no início, mas pediu um mais perto do fim. O limite é 1 domingo.`;
+      fix = `Peça um domingo mais cedo.`;
+    }else if(P.reqMask.some(Boolean) && fits(Object.assign({}, P, { forced: noReq, reqMask: P.reqMask.map(() => false), forcedCount: noReq.filter(Boolean).length, forcedSundays: sunOf(noReq) }))){
+      detail = `os pedidos dele(a) não deixam encaixar as outras folgas sem passar de 5 dias seguidos.`;
+      fix = `Tire ou mude um pedido.`;
     }else if(P.carryWork > 0 && fits(Object.assign({}, P, { carryWork: 0 }))){
-      detail = `${P.name} veio do mês passado com dias seguidos de trabalho e precisa folgar logo no começo, mas isso não combina com o resto das regras dele(a).`;
-      fix = `Confira os dias trabalhados por ${P.name} no fim do mês passado ou mude o primeiro pedido dele(a).`;
+      detail = `veio do mês passado com dias seguidos trabalhados e precisa folgar logo no início.`;
+      fix = `Confira o fim do mês passado ou mude o primeiro pedido.`;
     }else if(P.fixedMask && P.fixedMask.some(Boolean) && fits(Object.assign({}, P, { forced: noFix, fixedMask: P.fixedMask.map(() => false), forcedCount: noFix.filter(Boolean).length, forcedSundays: sunOf(noFix) }))){
       const days = [...new Set(cfg.dows.filter((w, d) => P.fixedMask[d]))].map(w => DOWN[w]);
-      detail = `a folga fixa de ${P.name} (${days.join(', ')}) não deixa encaixar as outras folgas dele(a).`;
-      fix = `Aumente as folgas por pessoa ou tire os pedidos de ${P.name}.`;
+      detail = `a folga fixa (${days.join(', ')}) não deixa encaixar as outras.`;
+      fix = `Aumente as folgas por pessoa ou tire pedidos.`;
     }else{
-      detail = `as regras de ${P.name} (folgas, domingo, FA e 5 dias seguidos) não fecham juntas neste mês.`;
-      fix = `Tire algum pedido de ${P.name} ou aumente as folgas por pessoa.`;
+      detail = `as regras não fecham neste mês.`;
+      fix = `Tire um pedido ou aumente as folgas por pessoa.`;
     }
     items.push({ title: P.name, detail, fix });
   });
@@ -4237,7 +4247,7 @@ async function genDiagnoseAppend(cfg, seed){
 }
 
 async function genDiagnoseRun(cfg, bad, seed){
-  const generic = { title: 'Não consegui montar a escala', detail: 'Com essas regras juntas, nenhuma combinação fecha.', fix: 'Tente diminuir o mínimo de pessoas disponíveis por dia e tirar alguns pedidos de folga ao mesmo tempo.' };
+  const generic = { title: 'Não consegui montar a escala', detail: 'As regras juntas não fecham.', fix: 'Diminua o mínimo de disponíveis e tire alguns pedidos.' };
   if(!bad) return [generic];
   const quick = async c => (await genRun(c, seed + 7, { want: 1, maxTries: 10, budget: 1200 })).options.length > 0;
   const withK = (c, k) => Object.assign({}, c, { rules: Object.assign({}, c.rules, { offs: k }), people: c.people.map(P => Object.assign({}, P, { K: k })) });
@@ -4256,8 +4266,8 @@ async function genDiagnoseRun(cfg, bad, seed){
     if(await quick(Object.assign({}, cfg, { groups: cfg.groups.filter(x => x !== c.g) }))){
       items.push({
         title: `Restrição entre ${genJoinNames(c.g.map(i => cfg.people[i].name))}`,
-        detail: 'essas pessoas não podem folgar juntas, e isso não cabe com o resto das regras neste mês.',
-        fix: 'Se você tirar essa restrição, a escala sai.'
+        detail: 'não podem folgar juntas e isso não cabe neste mês.',
+        fix: 'Tire essa restrição.'
       });
     }
   }
@@ -4268,8 +4278,8 @@ async function genDiagnoseRun(cfg, bad, seed){
     for(let d = 0; d < cfg.D; d++){ const n = cfg.people.filter(P => P.reqMask[d]).length; if(n > wn){ wn = n; worst = d; } }
     items.push({
       title: 'Pedidos de folga',
-      detail: `os dias pedidos de folga deixam gente demais de folga ao mesmo tempo${worst >= 0 && wn > 1 ? `, principalmente no dia ${worst + 1}` : ''}.`,
-      fix: 'Se você tirar ou mudar alguns pedidos, a escala sai.'
+      detail: `pedidos demais de folga ao mesmo tempo${worst >= 0 && wn > 1 ? ` (principalmente dia ${worst + 1})` : ''}.`,
+      fix: 'Mude alguns pedidos.'
     });
   }
   // 3) mínimo de disponíveis
@@ -4278,8 +4288,8 @@ async function genDiagnoseRun(cfg, bad, seed){
       if(await quick(genApplyMinAvail(cfg, cfg.minAvail - j))){
         items.push({
           title: 'Mínimo de pessoas disponíveis',
-          detail: 'manter esse mínimo todos os dias não cabe com as folgas e os pedidos deste mês.',
-          fix: `Se você diminuir o mínimo de disponíveis em ${j}, a escala sai.`
+          detail: 'esse mínimo não cabe neste mês.',
+          fix: `Diminua o mínimo em ${j}.`
         });
         break;
       }
@@ -4287,19 +4297,19 @@ async function genDiagnoseRun(cfg, bad, seed){
   }
   // 4) dias de maior demanda
   if(cfg.boost && await quick(Object.assign({}, cfg, { boost: null }))){
-    items.push({ title: 'Dias de maior demanda', detail: 'esses dias deixam poucas vagas de folga.', fix: 'Se você tirar um desses dias, a escala sai.' });
+    items.push({ title: 'Dias de maior demanda', detail: 'esses dias deixam poucas vagas.', fix: 'Tire um desses dias.' });
   }
   // 5) folgas por pessoa
   const k0 = cfg.rules.offs;
   if(k0 > MIN_OFF_DAYS_PER_MONTH && await quick(withK(cfg, k0 - 1))){
-    items.push({ title: 'Folgas por pessoa', detail: 'o número de folgas por pessoa não cabe com as outras regras.', fix: 'Se você diminuir “Folgas por pessoa” em 1, a escala sai.' });
+    items.push({ title: 'Folgas por pessoa', detail: 'essas folgas por pessoa não cabem.', fix: 'Diminua em 1.' });
   }
   if(items.length) return items;
   // 6) nenhuma mudança sozinha resolve: aponta quem não fechou
   const names = [];
   (bad.issues || []).forEach(t => { const m = /^(.+?): /.exec(t); if(m && !/^Dia \d+/.test(t) && !names.includes(m[1])) names.push(m[1]); });
   if(names.length){
-    return [{ title: 'Quem está travando', detail: `as regras de ${genJoinNames(names.slice(0, 3))} não fecharam juntas com o resto da equipe.`, fix: 'Confira os pedidos de folga e os dias trabalhados no fim do mês passado dessas pessoas.' }];
+    return [{ title: 'Quem está travando', detail: `as regras de ${genJoinNames(names.slice(0, 3))} não fecharam.`, fix: 'Confira os pedidos e o fim do mês passado delas.' }];
   }
   return [generic];
 }
@@ -4646,7 +4656,7 @@ function genRenderResume(animate){
   document.querySelectorAll('#genProgress span').forEach(el => el.classList.remove('done'));
   const body = document.getElementById('genBody');
   body.innerHTML = `<div class="gen-step ${animate ? 'anim-fwd' : ''}">
-    <p class="gen-lead">Você deixou uma escala pela metade. Se continuar, todas as suas respostas voltam como estavam e você só altera o que precisar.</p>
+    <p class="gen-lead">Escala em andamento. Continuar mantém suas respostas.</p>
     <div class="gen-group">
       <div class="gen-group-head"><span class="gname">${capFirst(MONTHS[d.month] || '')} de ${d.year}</span></div>
       <div class="gen-lead" style="margin:0;">
@@ -4655,7 +4665,7 @@ function genRenderResume(animate){
         Salvo em ${when}
       </div>
     </div>
-    <p class="mini-hint">Se começar do zero, o rascunho antigo é apagado.</p>
+    <p class="mini-hint">Recomeçar apaga o rascunho.</p>
   </div>`;
   document.getElementById('genFoot').innerHTML = `<button class="btn-secondary" data-nav="fresh">Recomeçar</button>
     <button class="btn-primary" data-nav="resume">Continuar</button>`;
@@ -4738,7 +4748,7 @@ function genStep0(){
   for(let y = nowY; y <= nowY + 3; y++) yearOpts.push(y);
   if(!yearOpts.includes(gen.year)) yearOpts.push(gen.year);
   const monthOpts = MONTHS.map((m, i) => `<option value="${i}" ${i === gen.month ? 'selected' : ''} ${genMonthPassed(gen.year, i) ? 'disabled' : ''}>${capFirst(m)}</option>`).join('');
-  let html = `<p class="gen-lead">Escolha o mês e <b>quem vai entrar</b> na escala automática. Toque no nome para marcar ou desmarcar. Meses que já passaram não aparecem para escolha.</p>
+  let html = `<p class="gen-lead">Escolha o mês e <b>quem entra</b> na escala. Toque no nome para marcar.</p>
     <div class="gen-month-row">
       <select class="gen-select" id="genMonth">${monthOpts}</select>
       <select class="gen-select gen-year-select" id="genYear">${yearOpts.map(y => `<option value="${y}" ${y === gen.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
@@ -4796,7 +4806,7 @@ function genCalHtml(pid, set, D, dows){
 function genStep1(){
   const people = genSelectedPeople();
   const { D, dows } = genDayInfo(gen.year, gen.month);
-  let html = `<p class="gen-lead">Alguém pediu um <b>dia específico</b> de folga em ${genMonthName()}? Toque no nome e marque os dias. Quem não pediu nada fica em branco. O gerador nunca coloca outra folga colada num dia pedido (só a FA pode ter 2 dias juntos).</p>`;
+  let html = `<p class="gen-lead">Alguém pediu <b>folga em dia específico</b> em ${genMonthName()}? Toque no nome e marque os dias. Só a FA pode ter 2 folgas juntas.</p>`;
   people.forEach(p => {
     const set = gen.requests[p.id] || new Set();
     const open = gen.openReq === p.id;
@@ -4877,12 +4887,12 @@ function genBoostConflicts(){
     forced += Math.max(0, m * K - nonBoost);
   });
   if(forced > capSum){
-    out.push(`As restrições de "não folgar junto" obrigam pelo menos ${forced} folga${forced > 1 ? 's' : ''} nos dias de maior demanda, mas os tetos somam ${capSum}. Aumente os tetos, marque menos dias ou reduza as folgas por pessoa.`);
+    out.push(`As restrições obrigam mais folgas nos dias de maior demanda do que os tetos permitem. Aumente os tetos ou marque menos dias.`);
   }
   // 2) limite de pessoas de folga por dia: os demais dias precisam comportar o resto das folgas
   const capacity = nonBoost * M + days.reduce((a, d) => a + Math.min(M, genBoostMaxFor(d) + nonRamp), 0);
   if(N * K > capacity){
-    out.push(`Com no máximo ${M} pessoa${M > 1 ? 's' : ''} de folga por dia, não cabem as ${N * K} folgas do mês com esses tetos. Aumente o limite por dia ou os tetos, ou marque menos dias.`);
+    out.push(`Com esses tetos não cabem todas as folgas do mês. Aumente os tetos ou marque menos dias.`);
   }
   return out;
 }
@@ -4893,7 +4903,7 @@ function genBoostWarnHtml(){
 }
 function genBoostSumHtml(){
   const days = [...gen.boost].sort((a, b) => a - b);
-  if(!days.length) return 'Nenhum dia marcado. Se não há dias de maior demanda, é só continuar.';
+  if(!days.length) return 'Nenhum dia marcado.';
   let t = `<b>${days.length}</b> dia${days.length > 1 ? 's' : ''} de maior demanda: ${days.join(', ')}`;
   // pedidos de folga nesses dias continuam valendo; avisa se passam do máximo permitido
   const ramp = new Set(genRampPeople().map(p => p.id));
@@ -4903,12 +4913,12 @@ function genBoostSumHtml(){
     const who = Object.keys(gen.requests).filter(pid => gen.selected.has(pid) && ramp.has(pid) && gen.requests[pid].has(day));
     if(who.length > maxOff) over.push(`dia ${day}: ${who.length} pedido${who.length > 1 ? 's' : ''} de folga, teto de ${maxOff}`);
   });
-  if(over.length) t += `<br><span style="color:var(--amber);">Pedidos de folga acima do teto (serão mantidos): ${over.join('; ')}.</span>`;
+  if(over.length) t += `<br><span style="color:var(--amber);">Pedidos acima do teto (mantidos): ${over.join('; ')}.</span>`;
   return t;
 }
 function genStepBoost(){
   const { D, dows } = genDayInfo(gen.year, gen.month);
-  return `<p class="gen-lead">Algum dia de <b>${genMonthName()}</b> exige <b>reforço de equipe</b>? Marque os dias de maior demanda. Depois defina quantas pessoas, no máximo, podem folgar em cada um. O gerador redistribui as folgas para os demais dias.</p>
+  return `<p class="gen-lead">Algum dia de <b>${genMonthName()}</b> precisa de <b>reforço</b>? Marque o dia e o máximo de pessoas que podem folgar nele.</p>
     ${genBoostCalHtml(D, dows)}
     <div id="genBoostCfg">${genBoostCfgHtml()}</div>
     <div id="genBoostWarn" style="margin-top:10px;">${genBoostWarnHtml()}</div>
@@ -4920,7 +4930,7 @@ function genStep3(){
   const ids = genSelectedPeople().map(p => p.id);
   const nameOf = id => { const p = state.people.find(x => x.id === id); return p ? p.name : '?'; };
   const saved = (state.coveragePairs || []).map(pair => ({ pair, members: pairMembers(pair).filter(id => ids.includes(id)) })).filter(x => x.members.length >= 2);
-  let html = `<p class="gen-lead">Marque quem <b>não pode folgar no mesmo dia</b>. Podem ser 2, 3, 4 ou mais pessoas por restrição. O gerador evita esses encontros.</p>`;
+  let html = `<p class="gen-lead">Marque quem <b>não pode folgar no mesmo dia</b>.</p>`;
   if(saved.length){
     html += `<div class="gen-sec-title">Restrições já cadastradas</div>`;
     saved.forEach(({ pair, members }) => {
@@ -4968,7 +4978,7 @@ function genMinAvailHint(){
   if(!R) return '';
   const avg = (R - R * K / D);
   const avgTxt = (Math.round(avg * 10) / 10).toString().replace('.', ',');
-  return `Conta Porão, Limpeza e Triagem, igual à linha “Disponíveis” da tabela. Com ${R} pessoas e ${K} folgas, a média fica em ${avgTxt} por dia. Não precisa ser sempre esse número: o gerador tenta deixar todos os dias parecidos e só chega no mínimo quando não tem como evitar.`;
+  return `Conta Porão, Limpeza e Triagem. Média do mês: ${avgTxt} por dia. Pode haver dias com mais gente.`;
 }
 function genStep4(){
   const r = gen.rules;
@@ -4977,7 +4987,7 @@ function genStep4(){
     </div>`;
   return `${genImpossibleHtml()}${genBoostWarnHtml()}
     <div class="gen-rule">
-      <div class="rtext"><div class="rtitle">Folgas por pessoa (mínimo)</div><div class="rhint">Ninguém fica com menos que isso. Só se for preciso para fechar a escala, 1 pessoa pode ficar com 1 folga a mais (nunca mais que isso), e a tela avisa quem.</div></div>
+      <div class="rtext"><div class="rtitle">Folgas por pessoa (mínimo)</div><div class="rhint">Ninguém fica com menos. Se for preciso para fechar, 1 pessoa pode ter 1 a mais (a tela avisa).</div></div>
       ${stepper('offs', r.offs)}
     </div>
     <div class="gen-rule">
@@ -5099,12 +5109,12 @@ function genOptionInner(i, noAnim){
   (sol.exc || []).forEach((e, k) => {
     if(!e) return;
     const why = [];
-    if(e.extraOff) why.push(`ficou com ${cfg.rules.offs + 1} folgas, 1 a mais que o mínimo de ${cfg.rules.offs} (foi o único jeito de não passar de 5 dias seguidos)`);
+    if(e.extraOff) why.push(`ficou com ${cfg.rules.offs + 1} folgas (1 a mais, para não passar de 5 dias seguidos)`);
     if(e.sunExtra) why.push('ficou com 2 domingos de folga (as regras dele(a) não fecharam com só 1)');
-    if(e.faOptional) why.push('ficou sem FA neste mês (as regras dele(a) não fecharam com FA)');
+    if(e.faOptional) why.push('ficou sem FA neste mês');
     excList.push(`<div class="gen-opt-meta" style="color:var(--amber);"><b>${genEsc(cfg.people[k].name)}</b>: ${why.join(' e ')}</div>`);
   });
-  if(excList.length) meta += `<div class="gen-opt-meta" style="color:var(--amber);"><b>Exceção${excList.length > 1 ? 'ões' : ''} necessária${excList.length > 1 ? 's' : ''} para fechar a escala sem passar de 5 dias seguidos e sem mexer nas 8 folgas:</b></div>` + excList.join('');
+  if(excList.length) meta += `<div class="gen-opt-meta" style="color:var(--amber);"><b>Exceção${excList.length > 1 ? 'ões' : ''}:</b></div>` + excList.join('');
   if(cfg.append){
     const moved = [];
     cfg.people.forEach((P, k) => {
@@ -5168,7 +5178,7 @@ function genOptionInner(i, noAnim){
           </div>`;
         }).join('')}
       </div></div>`
-    : `<div class="gen-verdict ok"><span class="vicon">✓</span><div><div class="vtitle">${excList.length ? `Regras respeitadas, com ${excList.length} exceção${excList.length > 1 ? 'ões' : ''} avisada${excList.length > 1 ? 's' : ''} abaixo` : 'Todas as regras foram respeitadas'}</div></div></div>`;
+    : `<div class="gen-verdict ok"><span class="vicon">✓</span><div><div class="vtitle">${excList.length ? `Regras respeitadas, com ${excList.length} exceção${excList.length > 1 ? 'ões' : ''} abaixo` : 'Todas as regras foram respeitadas'}</div></div></div>`;
   return `${verdict}
     ${meta}
     <div class="gen-table-wrap ${noAnim ? 'noanim' : ''}">${genTableHtml(cfg, sol)}</div>${genLegendHtml()}`;
@@ -5183,8 +5193,8 @@ function genTabsHtml(){
 }
 function genErrorHtml(problems){
   return `<div class="gen-verdict bad"><span class="vicon">✕</span><div>
-      <div class="vtitle">Não consegui gerar com esses filtros</div>
-      <div class="vlist" style="margin-top:6px;">Veja abaixo o que está impedindo, volte em “Ajustar regras” e gere de novo.</div>
+      <div class="vtitle">Não consegui gerar</div>
+      <div class="vlist" style="margin-top:6px;">Corrija abaixo e gere de novo.</div>
     </div></div>` + problems.map(p => `<div class="gen-issue">
       <div class="it">${genEsc(p.title)}</div>
       <div class="id">${genEsc(p.detail)}</div>
@@ -5195,14 +5205,14 @@ function genErrorHtml(problems){
 // Passo 6 — resultado
 function genStep5(){
   if(!gen.result){
-    return `<div class="gen-loading"><div class="gen-spinner"></div><p>Montando a escala…</p><div class="sub">Equilibrando folgas e respeitando as regras</div></div>`;
+    return `<div class="gen-loading"><div class="gen-spinner"></div><p>Montando a escala…</p><div class="sub">Equilibrando as folgas</div></div>`;
   }
   const r = gen.result;
   if(r.error) return genErrorHtml(r.error.problems);
   const firstTime = !r.shown;
   r.shown = true;
   const n = r.options.length;
-  const note = n < 3 ? `<div class="gen-opt-note">Com esses filtros encontrei ${n} opç${n === 1 ? 'ão' : 'ões'} diferente${n === 1 ? '' : 's'}.</div>` : '';
+  const note = n < 3 ? `<div class="gen-opt-note">Encontrei ${n} opç${n === 1 ? 'ão' : 'ões'}.</div>` : '';
   return `<div class="gen-opt-bar">
       <div class="gen-opt-tabs" id="genTabs">${genTabsHtml()}</div>
       <button class="gen-expand-btn" data-act="expand" aria-label="Expandir escala na horizontal"><span style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>Expandir</span></button>
@@ -5276,6 +5286,11 @@ function genMoveProblems(sol, pi, from, to){
   const before = genValidate(cfg, sol.offs, sol.exc);
   const after = genValidate(cfg, offs2, sol.exc);
   const problems = after.filter(x => !before.includes(x));
+  // nunca um 2º domingo de folga para a mesma pessoa (vale mesmo que a escala gerada já tenha alguma exceção)
+  const sunCount = arr => arr.reduce((n, v, d) => n + (v && cfg.dows[d] === 0 ? 1 : 0), 0);
+  if(cfg.dows[to] === 0 && sunCount(offs2[pi]) >= 2 && sunCount(offs2[pi]) > sunCount(sol.offs[pi])){
+    problems.unshift(`${P.name} já tem outro domingo de folga. Só 1 por mês.`);
+  }
   if(cfg.softGroups){
     cfg.groups.forEach(g => {
       if(!g.includes(pi)) return;
@@ -5646,7 +5661,6 @@ function schedOpenEdit(){
   openFullOverlay(`${capFirst(MONTHS[m])} ${y}`, schedEditToolbarHtml(),
     `<div class="gen-table-wrap noanim">${genTableHtml(t.cfg, t.sol)}</div>${schedEditLegendHtml()}`);
   schedEditSyncStrip();
-  genEditMsg('Modo edição: toque num dia para marcar ou tirar a folga.', true);
 }
 function schedEditRefresh(flash){
   const t = schedEditBuild();
@@ -5721,6 +5735,17 @@ function schedEditCellClick(e){
   const checkAdd = () => {
     if(isUnavailable(pid, ds)){ genEditMsg(`${nm} está indisponível em ${dlabel}. Libere o dia antes de marcar folga.`); return false; }
     if(cnt >= MAX_OFF_DAYS_PER_MONTH){ genEditMsg(`${nm} já tem ${MAX_OFF_DAYS_PER_MONTH} folgas no mês (máximo). Tire outra antes de adicionar.`); return false; }
+    // cada pessoa só tem direito a 1 domingo de folga no mês: não deixa marcar o segundo
+    if(new Date(y, m, d + 1).getDay() === 0){
+      const Dm = new Date(y, m + 1, 0).getDate();
+      for(let k = 1; k <= Dm; k++){
+        if(k === d + 1 || new Date(y, m, k).getDay() !== 0) continue;
+        if(isOff(pid, iso(y, m, k))){
+          genEditMsg(`Não pode: ${nm} já tem folga no domingo ${k}. Só 1 domingo por mês.`);
+          return false;
+        }
+      }
+    }
     const clash = coverageConflictsFor(pid, ds);
     if(clash.length){
       genEditMsg(`Não pode: ${joinNamesPT(clash)} já ${clash.length > 1 ? 'estão' : 'está'} de folga em ${dlabel} (restrição de folga).`);
@@ -5954,7 +5979,7 @@ function genRenderAppend(animate){
 function genAppendStep0(){
   const cands = genAppendCandidates();
   const { D } = genDayInfo(gen.year, gen.month);
-  let html = `<p class="gen-lead">Quem <b>entrou</b> depois que a escala de <b>${capFirst(genMonthName())}</b> foi feita? As folgas de quem já está na escala <b>não serão alteradas</b>.</p>`;
+  let html = `<p class="gen-lead">Quem <b>entrou</b> depois que a escala de <b>${capFirst(genMonthName())}</b> foi feita? As folgas de quem já está <b>não mudam</b>.</p>`;
   html += `<div class="gen-pills">${cands.map(p => `<button class="gen-pill ${gen.appendSel.has(p.id) ? 'on' : ''}" data-act="appendToggle" data-pid="${p.id}"><span class="gen-check">✓</span>${genEsc(p.name)}</button>`).join('')}</div>`;
   let opts = '';
   for(let d = 1; d <= D; d++){
@@ -5979,13 +6004,13 @@ function genAppendStep1(){
     <p class="mini-hint" style="margin:0 0 8px;">Quem entra agora não tem histórico de FA. Quer que a folga agrupada (2 folgas seguidas em sáb+dom ou dom+seg) seja aplicada?</p>
     ${faPeople.map(p => { const on = (gen.appendFa || {})[p.id] !== false; return `<div class="gen-rule"><div class="rtext"><div class="rtitle">${genEsc(p.name)}</div></div>
       <div style="display:flex; gap:6px;"><button class="gen-opt-tab ${on ? 'on' : ''}" data-act="appendFa" data-pid="${p.id}" data-v="1">Com FA</button><button class="gen-opt-tab ${on ? '' : 'on'}" data-act="appendFa" data-pid="${p.id}" data-v="0">Sem FA</button></div></div>`; }).join('')}` : '';
-  return `<p class="gen-lead">As folgas de todo mundo que já está na escala ficam <b>exatamente como estão</b>. Só a pessoa nova é encaixada, respeitando as mesmas regras (dias seguidos, FA, domingo, restrições).</p>
+  return `<p class="gen-lead">As folgas de quem já está <b>não mudam</b>. Só a pessoa nova é encaixada, com as mesmas regras.</p>
     <div class="gen-rule">
-      <div class="rtext"><div class="rtitle">Folgas até o fim do mês</div><div class="rhint">Restam ${rem} dia${rem > 1 ? 's' : ''}. Sugestão proporcional aos dias que faltam; quem entra no meio do mês não precisa chegar a ${MIN_OFF_DAYS_PER_MONTH} folgas.</div></div>
+      <div class="rtext"><div class="rtitle">Folgas até o fim do mês</div><div class="rhint">Restam ${rem} dia${rem > 1 ? 's' : ''}. Quem entra no meio do mês pode ter menos de ${MIN_OFF_DAYS_PER_MONTH}.</div></div>
       ${stepper('appendOffs', genAppendOffsVal())}
     </div>
     <div class="gen-rule">
-      <div class="rtext"><div class="rtitle">Máx. pessoas de folga no mesmo dia</div><div class="rhint">Hoje o dia mais cheio tem ${peak}. Escolha de 1 a 8; dias que já chegaram nesse número não recebem folga nova.</div></div>
+      <div class="rtext"><div class="rtitle">Máx. pessoas de folga no mesmo dia</div><div class="rhint">O dia mais cheio hoje tem ${peak}. Dias nesse número não recebem folga nova.</div></div>
       ${stepper('appendM', genAppendMVal())}
     </div>${faHtml}`;
 }
@@ -6031,11 +6056,11 @@ async function genGenerate(animate){
       let note = null;
       if(!run.options.length && !append){
         // com no máximo 1 pessoa com folga extra não fechou: libera até 4 pessoas com 1 folga a mais (nunca 2 a mais)
-        genSetLoadingSub('Encaixando com 1 folga a mais para mais pessoas…');
+        genSetLoadingSub('Testando 1 folga a mais…');
         const cx = Object.assign({}, cfg, { maxExtra: 4 });
         const rx = await genRun(cx, seed + 53, { want: 3 });
         if(!gen || token !== gen.runToken) return;
-        if(rx.options.length){ run = rx; usedCfg = cx; note = 'Para fechar a escala, mais de uma pessoa precisou de 1 folga a mais que o mínimo (marcadas abaixo).'; }
+        if(rx.options.length){ run = rx; usedCfg = cx; note = 'Mais de uma pessoa precisou de 1 folga a mais (marcadas abaixo).'; }
       }
       if(!run.options.length && !append && cfg.poolIdx){
         // o mínimo escolhido não coube (ex.: várias pessoas que vêm de 5 dias seguidos precisam folgar no mesmo dia):
@@ -6045,7 +6070,7 @@ async function genGenerate(animate){
           const c2 = genApplyMinAvail(cfg, cfg.minAvail - lower);
           const r2 = await genRun(c2, seed + 41 + lower, { want: 3 });
           if(!gen || token !== gen.runToken) return;
-          if(r2.options.length){ run = r2; usedCfg = c2; note = `Não coube com pelo menos ${cfg.minAvail} disponíveis por dia (pedidos de folga e dias seguidos de trabalho do mês anterior pedem mais gente de folga em alguns dias). A escala saiu com mínimo de ${c2.minAvail}.`; }
+          if(r2.options.length){ run = r2; usedCfg = c2; note = `Não coube com mínimo de ${cfg.minAvail} disponíveis. Saiu com ${c2.minAvail}.`; }
         }
       }
       if(run.options.length){
@@ -6881,7 +6906,7 @@ loadState();
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261218-011923';
+const APP_BUILD = '20261218-205608';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
