@@ -3426,7 +3426,7 @@ function genDayInfo(year, month){
 // FA = 2 folgas seguidas em sáb+dom ou dom+seg. O dia da FA é o SÁBADO (sáb+dom) ou a
 // SEGUNDA (dom+seg). Em sáb+dom, o sábado (FA) já zera a contagem de dias seguidos.
 // Em dom+seg, o domingo ainda conta na sequência e a segunda (FA) zera. Fora da FA,
-// ninguém folga 2 dias seguidos. Exceção: se um dos dois dias é um dia específico pedido, pode.
+// ninguém folga 2 dias seguidos (nem com dia pedido: dia pedido não dá exceção).
 // Nunca 3 folgas seguidas (o máximo é 2).
 // relax: 0 = todas as regras; 1 = (sem uso); 2 = solta a regra do domingo;
 // 3 = FA deixa de ser obrigatória; 4 = permite folgas coladas fora da FA (com custo);
@@ -3465,13 +3465,12 @@ function genBestPattern(P, cfg, costOff, relax, opts){
     const nxt = (d + 1) * size;
     const dow = dows[d], isSun = dow === 0;
     const forced = P.forced[d];
-    const rq = P.reqMask || P.forced; // dias pedidos um a um: só eles dão a exceção de folga colada (folga fixa de sábado não dá)
     const sunOffOk = !sunRule || !isSun || s < maxSun;
     const ns = (sunRule && isSun) ? s + 1 : s;
     const nt = (sunRule && isSun) ? 0 : t;
     res[0] = GEN_INF; res[2] = GEN_INF; res[4] = GEN_INF;
     // folga comum (ou 2º dia da FA, quando f === 2). Nunca 3 folgas seguidas: o máximo são 2,
-    // e o par só vale se for FA ou se um dos dois dias for um dia específico pedido.
+    // e o par só vale se for FA (dia pedido NÃO dá exceção: um dia pedido não pode ficar colado numa folga comum).
     // f: 0 = ontem trabalhou, 1 = ontem folga solta, 2 = ontem 1º dia da FA, 3 = ontem fechou um par de folgas
     if(o < Kmax && sunOffOk){
       let ok = false, pen = 0, nf = 1;
@@ -3479,7 +3478,6 @@ function genBestPattern(P, cfg, costOff, relax, opts){
       else if(f === 2){ ok = true; nf = 3; }
       else if(f === 1){
         if(forced && d > 0 && P.forced[d-1]){ ok = true; nf = 3; }                 // pedidos colados: o usuário quis assim
-        else if((forced && rq[d]) || (d > 0 && P.forced[d-1] && rq[d-1])){ ok = true; pen = 30; nf = 3; } // exceção: um dos dois é dia específico PEDIDO
         else if(adjOk){ ok = true; pen = 150; nf = 3; }
       }else if(f === 3){
         if(forced && d > 1 && P.forced[d-1] && P.forced[d-2]){ ok = true; nf = 3; } // sequência toda pedida pelo usuário
@@ -3593,8 +3591,7 @@ function genValidate(cfg, offs, exc){
     }
     // folgas coladas fora da FA
     for(let d = 0; d < DD - 1; d++){
-      const rqv = P.reqMask ? (s ? P.reqMask.slice(s) : P.reqMask) : forced;
-      if(a[d] && a[d+1] && !isFaFirst[d] && !(forced[d] && forced[d+1]) && !(rqv[d] || rqv[d+1]) && !(d > 0 && isFaFirst[d-1])){
+      if(a[d] && a[d+1] && !isFaFirst[d] && !(forced[d] && forced[d+1]) && !(d > 0 && isFaFirst[d-1])){
         issues.push(`${P.name}: folgas coladas nos dias ${d+1+s} e ${d+2+s} fora de uma FA`);
         break;
       }
@@ -4799,7 +4796,7 @@ function genCalHtml(pid, set, D, dows){
 function genStep1(){
   const people = genSelectedPeople();
   const { D, dows } = genDayInfo(gen.year, gen.month);
-  let html = `<p class="gen-lead">Alguém pediu um <b>dia específico</b> de folga em ${genMonthName()}? Toque no nome e marque os dias. Quem não pediu nada fica em branco.</p>`;
+  let html = `<p class="gen-lead">Alguém pediu um <b>dia específico</b> de folga em ${genMonthName()}? Toque no nome e marque os dias. Quem não pediu nada fica em branco. O gerador nunca coloca outra folga colada num dia pedido (só a FA pode ter 2 dias juntos).</p>`;
   people.forEach(p => {
     const set = gen.requests[p.id] || new Set();
     const open = gen.openReq === p.id;
@@ -6884,7 +6881,7 @@ loadState();
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261217-043846';
+const APP_BUILD = '20261218-011923';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
