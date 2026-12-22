@@ -3895,7 +3895,12 @@ function genSolveOnce(cfg, rng){
         const s0 = cfg.people[i].startDay || 0;
         if(d >= s0 && d < s0 + 5) c += 800; // só uma preferência leve: se a escala ficar melhor, ele trabalha até 5 dias
       }
-      if(load[d] + 1 > cfg.M) c += 50000;             // passou do limite por dia
+      if(load[d] + 1 > cfg.M) c += 50000;
+      // número pedido: cada pessoa abaixo dele pesa muito mais que folga conjugada ou 2º domingo
+      if(isPool[i] && cfg.wanted != null){
+        const falta = poolOff[d] + 1 - (cfg.poolIdx.length - cfg.wanted);
+        if(falta > 0) c += 30000 * falta;
+      }             // passou do limite por dia
       if(isPool[i] && cfg.poolMax != null && poolOff[d] + 1 > cfg.poolMax) c += 50000 * (poolOff[d] + 1 - cfg.poolMax); // abaixo do mínimo de disponíveis
       if(cfg.boost && cfg.boost[d] && isRamp[i]){      // dia de maior demanda: o mínimo de disponíveis nas rampas tem prioridade
         c += 600;
@@ -4867,8 +4872,7 @@ function genStep0(){
   for(let y = nowY; y <= nowY + 3; y++) yearOpts.push(y);
   if(!yearOpts.includes(gen.year)) yearOpts.push(gen.year);
   const monthOpts = MONTHS.map((m, i) => `<option value="${i}" ${i === gen.month ? 'selected' : ''} ${genMonthPassed(gen.year, i) ? 'disabled' : ''}>${capFirst(m)}</option>`).join('');
-  const virada = viradaDoMes(gen.year, gen.month);
-  let html = `${virada.length ? `<div class="virada"><b>Virada do mês (fim de ${MONTHS[new Date(gen.year, gen.month - 1, 1).getMonth()]})</b>${virada.map(t => `<div>${genEsc(t)}</div>`).join('')}</div>` : ''}<p class="gen-lead">Escolha o mês e <b>quem entra</b> na escala. Toque no nome para marcar.</p>
+  let html = `<div id="viradaBox">${viradaHTML()}</div><p class="gen-lead">Escolha o mês e <b>quem entra</b> na escala. Toque no nome para marcar.</p>
     <div class="gen-month-row">
       <select class="gen-select" id="genMonth">${monthOpts}</select>
       <select class="gen-select gen-year-select" id="genYear">${yearOpts.map(y => `<option value="${y}" ${y === gen.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
@@ -5180,7 +5184,7 @@ function genTableHtml(cfg, sol){
       if(P.unav && P.unav[d]) return;
       if(!sol.offs[i][d]) avail++;
     });
-    const belowMin = cfg.minAvail != null && cfg.poolIdx ? (avail < cfg.minAvail) : sol.load[d] > cfg.M;
+    const belowMin = cfg.minAvail != null && cfg.poolIdx ? (avail < (cfg.wanted != null ? cfg.wanted : cfg.minAvail)) : sol.load[d] > cfg.M;
     foot += `<td class="${belowMin ? 'over' : ''} ${d < pastCut ? 'past' : ''} ${d === todayIdx ? 'today' : ''} ${(dows[d] === 0 || dows[d] === 6) ? 'wknd' : ''}">${avail}</td>`;
   }
   foot += `<td></td></tr>`;
@@ -5221,7 +5225,7 @@ function genOptionInner(i, noAnim){
     const R = cfg.poolIdx.length;
     const av = sol.poolOff.map(n => R - n);
     const lo = Math.min(...av), hi = Math.max(...av);
-    meta = `<div class="gen-opt-meta">Disponíveis por dia: ${lo === hi ? lo : `de ${lo} a ${hi}`} (mínimo pedido: ${cfg.minAvail})</div>`;
+    meta = `<div class="gen-opt-meta">Disponíveis por dia: ${lo === hi ? lo : `de ${lo} a ${hi}`} (pedido: ${cfg.wanted != null ? cfg.wanted : cfg.minAvail})</div>`;
   }
   if(gen.result && gen.result.note) meta += `<div class="gen-opt-meta" style="color:var(--amber);">${genEsc(gen.result.note)}</div>`;
   const excList = [];
@@ -5235,6 +5239,7 @@ function genOptionInner(i, noAnim){
     excList.push(`<div class="gen-opt-meta" style="color:var(--amber);"><b>${genEsc(cfg.people[k].name)}</b>: ${why.join(' e ')}</div>`);
   });
   if(excList.length) meta += `<div class="gen-opt-meta" style="color:var(--amber);"><b>Exceção${excList.length > 1 ? 'ões' : ''}:</b></div>` + excList.join('');
+  meta += genResumoExcecoes(cfg, sol);
   if(cfg.append){
     const moved = [];
     cfg.people.forEach((P, k) => {
@@ -6197,7 +6202,7 @@ async function genGenerate(animate){
         // baixa de 1 em 1 (até 2) e avisa na tela com o número que realmente saiu
         for(let lower = 1; lower <= 4 && !run.options.length && cfg.minAvail - lower >= 0; lower++){
           genSetLoadingSub(`Ajustando o mínimo de disponíveis para ${cfg.minAvail - lower}…`);
-          const c2 = genApplyMinAvail(Object.assign({}, cfg, { maxExtra: 999 }), cfg.minAvail - lower);
+          const c2 = genApplyMinAvail(Object.assign({}, cfg, { maxExtra: 999, wanted: cfg.minAvail }), cfg.minAvail - lower);
           const r2 = await genRun(c2, seed + 41 + lower, { want: 3 });
           if(!gen || token !== gen.runToken) return;
           if(r2.options.length){ run = r2; usedCfg = c2; note = `Não coube com mínimo de ${cfg.minAvail} disponíveis. Saiu com ${c2.minAvail}.`; }
@@ -6348,6 +6353,7 @@ function genGo(step, dir){
       genPrefillRequests();
       genPrefillFa();
       const sum = document.getElementById('genSum0'); if(sum) sum.innerHTML = genSum0Text();
+      atualizarVirada();
     }else if(t.id === 'genYear'){
       const y = parseInt(t.value, 10);
       if(!Number.isInteger(y) || y < 2020 || y > 2100){ t.value = gen.year; showToast('Confira o ano.'); return; }
@@ -6360,6 +6366,7 @@ function genGo(step, dir){
       genPrefillRequests();
       genPrefillFa();
       const sum = document.getElementById('genSum0'); if(sum) sum.innerHTML = genSum0Text();
+      atualizarVirada();
     }else if(t.dataset.act === 'fixedPerson'){
       const row = gen.fixed.find(r => r.id === t.dataset.rid);
       if(row) row.pid = t.value;
@@ -6936,17 +6943,17 @@ function buildEscalaXlsx(year, month){
     });
   });
 
-  // ---- rodapé: quantas pessoas folgam em cada dia ----
+  // ---- rodapé: quantas pessoas estão disponíveis em cada dia ----
   const foot = st.get({ b: 1, sz: 8, fill: 'E5E7EB', h: 'center', bd: BD });
-  mg(r, 0, r, c0 - 1, 'FOLGAM', st.get({ b: 1, sz: 8, fill: 'E5E7EB', h: 'left', bd: BD }));
-  let sum = 0;
+  mg(r, 0, r, c0 - 1, 'DISPONÍVEIS', st.get({ b: 1, sz: 8, fill: 'E5E7EB', h: 'left', bd: BD }));
   for(let d = 0; d < D; d++){
-    const n = roster.filter(p => info[p.id].offs[d]).length;
-    sum += n;
+    const off = roster.filter(p => info[p.id].offs[d]).length;
+    const disp = roster.filter(p => !info[p.id].offs[d] && isWorkingDay(p.id, iso(year, month, d + 1))).length;
     const colRng = `${xlsxCol(c0 + d)}${firstPersonRow + 1}:${xlsxCol(c0 + d)}${r}`; // linhas das pessoas, deste dia
-    sh.put(r, c0 + d, { f: `COUNTIF(${colRng},"F")+COUNTIF(${colRng},"FA")`, v: n }, foot);
+    // off + disp = quem pode trabalhar no dia (já sem férias/faltas); tirando os F, sobram os disponíveis
+    sh.put(r, c0 + d, { f: `${off + disp}-COUNTIF(${colRng},"F")-COUNTIF(${colRng},"FA")`, v: disp }, foot);
   }
-  sh.put(r, cF, { f: `SUM(${xlsxCol(c0)}${r + 1}:${xlsxCol(c0 + D - 1)}${r + 1})`, v: sum }, foot);
+  sh.put(r, cF, null, foot);
   sh.put(r, cH, null, foot);
   sh.put(r, cT, null, foot);
   sh.heights[r] = 16;
@@ -7087,6 +7094,40 @@ function conferirEscala(y, m){
   }
   return out;
 }
+// Lista, pessoa por pessoa, o que foi preciso flexibilizar para chegar no número pedido
+function genResumoExcecoes(cfg, sol){
+  const itens = [];
+  cfg.people.forEach((P, i) => {
+    const a = sol.offs[i];
+    if(!a || P.frozen) return;
+    const pares = [], domingos = [];
+    for(let d = 0; d < cfg.D; d++){
+      if(a[d] && cfg.dows[d] === 0) domingos.push(d + 1);
+      if(a[d] && a[d+1] && !(P.josue && cfg.dows[d] === 6)) pares.push(`${d + 1} e ${d + 2}`);
+    }
+    const t = [];
+    if(!P.fem && !P.josue && domingos.length > 1) t.push(`${domingos.length} domingos (${domingos.join(', ')})`);
+    if(pares.length) t.push(`folga conjugada nos dias ${pares.join('; ')}`);
+    if(t.length) itens.push(`<div class="gen-opt-meta"><b>${genEsc(P.name)}</b>: ${t.join(' · ')}</div>`);
+  });
+  const pedido = cfg.wanted != null ? cfg.wanted : cfg.minAvail;
+  if(sol.poolOff && cfg.poolIdx && pedido != null && !cfg.append){
+    const abaixo = [];
+    sol.poolOff.forEach((n, d) => { if(cfg.poolIdx.length - n < pedido) abaixo.push(`${d + 1} (${cfg.poolIdx.length - n})`); });
+    if(abaixo.length) itens.push(`<div class="gen-opt-meta" style="color:var(--amber);"><b>Dias abaixo de ${pedido}</b>: ${abaixo.join(', ')}</div>`);
+  }
+  if(!itens.length) return `<div class="gen-opt-meta">Nenhuma folga conjugada nem 2º domingo foi necessário.</div>`;
+  return `<div class="gen-opt-meta"><b>O que foi flexibilizado (${itens.length}):</b></div>` + itens.join('');
+}
+function viradaHTML(){
+  const virada = viradaDoMes(gen.year, gen.month);
+  if(!virada.length) return '';
+  return `<div class="virada"><b>Mês anterior</b>${virada.map(t => `<div>${genEsc(t)}</div>`).join('')}</div>`;
+}
+function atualizarVirada(){
+  const box = document.getElementById('viradaBox');
+  if(box) box.innerHTML = viradaHTML();
+}
 function viradaDoMes(y, m){
   const a = new Date(y, m - 1, 1), py = a.getFullYear(), pm = a.getMonth();
   if(!mesSalvo(py, pm)) return [`${capFirst(MONTHS[pm])} não está salvo: a alternância de domingos e os dias seguidos não serão considerados.`];
@@ -7127,7 +7168,7 @@ document.getElementById('conferirBtn').addEventListener('click', mostrarConferen
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261222-210000';
+const APP_BUILD = '20261223-010000';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
