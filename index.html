@@ -1318,7 +1318,8 @@
   .upd-card h3{ margin:0 0 6px; }
   .upd-card p{ margin:0 0 18px; opacity:.75; }
   .upd-card button{ width:100%; padding:12px; border:0; border-radius:12px; background:var(--accent); color:#fff; font:inherit; font-weight:700; }
-  .conf-btn{ width:100%; margin-bottom:10px; padding:11px; border-radius:12px; border:1px solid var(--accent); background:transparent; color:var(--accent); font:inherit; font-weight:700; }
+  .btn-row.escala-actions{ margin-bottom:18px; }
+  .escala-actions > button{ flex:1 1 0; min-width:0; padding-left:4px; padding-right:4px; }
   .conf-card{ max-width:360px; }
   .conf-card ul{ max-height:55vh; overflow:auto; text-align:left; padding-left:18px; }
   .virada{ border:1px solid var(--accent); border-radius:12px; padding:10px 12px; margin-bottom:12px; font-size:13px; max-height:30vh; overflow:auto; }
@@ -1357,11 +1358,12 @@
   <!-- ESCALA VIEW -->
   <div class="view" id="view-escala">
     <input type="file" id="importPdfInput" accept="application/pdf" style="display:none;">
-    <div class="btn-row">
+    <button class="btn-magic block" id="genOpenBtn">Gerar escala</button>
+    <div class="btn-row escala-actions">
       <button class="btn-secondary" id="importPdfBtn" aria-label="Importar PDF">Importar</button>
       <button class="btn-secondary" id="exportXlsxBtn" aria-label="Exportar Excel">Exportar</button>
+      <button type="button" class="btn-secondary" id="conferirBtn" aria-label="Conferir escala">Conferir</button>
     </div>
-    <button class="btn-magic block" id="genOpenBtn">Gerar escala</button>
     <div class="escala-month-bar">
       <h3 id="escalaMonthLabel">—</h3>
       <div class="month-nav">
@@ -1371,7 +1373,6 @@
     </div>
     <div class="search-input-wrap" style="margin-top:14px;">
       <span class="search-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span>
-      <button type="button" class="conf-btn" id="conferirBtn">Conferir escala</button>
       <input type="text" class="search-input" id="escalaSearchInput" placeholder="Buscar por nome ou matrícula...">
     </div>
     <div class="swipe-viewport" id="escalaViewport">
@@ -4867,7 +4868,7 @@ function genStep0(){
   if(!yearOpts.includes(gen.year)) yearOpts.push(gen.year);
   const monthOpts = MONTHS.map((m, i) => `<option value="${i}" ${i === gen.month ? 'selected' : ''} ${genMonthPassed(gen.year, i) ? 'disabled' : ''}>${capFirst(m)}</option>`).join('');
   const virada = viradaDoMes(gen.year, gen.month);
-  let html = `${virada.length ? `<div class="virada"><b>Virada do mês</b>${virada.map(t => `<div>${genEsc(t)}</div>`).join('')}</div>` : ''}<p class="gen-lead">Escolha o mês e <b>quem entra</b> na escala. Toque no nome para marcar.</p>
+  let html = `${virada.length ? `<div class="virada"><b>Virada do mês (fim de ${MONTHS[new Date(gen.year, gen.month - 1, 1).getMonth()]})</b>${virada.map(t => `<div>${genEsc(t)}</div>`).join('')}</div>` : ''}<p class="gen-lead">Escolha o mês e <b>quem entra</b> na escala. Toque no nome para marcar.</p>
     <div class="gen-month-row">
       <select class="gen-select" id="genMonth">${monthOpts}</select>
       <select class="gen-select gen-year-select" id="genYear">${yearOpts.map(y => `<option value="${y}" ${y === gen.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
@@ -7092,8 +7093,8 @@ function viradaDoMes(y, m){
   const fim = new Date(y, m, 0).getDate(), out = [];
   rosterPeopleFor(py, pm).forEach(p => {
     let run = 0;
-    while(run < 7 && !isOff(p.id, diaISO(py, pm, fim - run))) run++;
-    if(run >= 3) out.push(`${p.name}: vem com ${run} dias seguidos trabalhados`);
+    while(run < 7 && isWorkingDay(p.id, diaISO(py, pm, fim - run))) run++; // férias e faltas não contam como trabalho
+    if(run >= 3) out.push(`${p.name}: ${run} dias seguidos, de ${fim - run + 1}/${pm + 1} a ${fim}/${pm + 1}`);
     if(genIsFemale(p)) out.push(`${p.name}: ${genLastSundayOff(p.id, y, m) ? 'trabalha' : 'folga'} no 1º domingo`);
   });
   return out;
@@ -7126,7 +7127,7 @@ document.getElementById('conferirBtn').addEventListener('click', mostrarConferen
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261222-190000';
+const APP_BUILD = '20261222-210000';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
