@@ -3431,48 +3431,85 @@ function genDayInfo(year, month){
 // relax: 0 = todas as regras; 1 = (sem uso); 2 = solta a regra do domingo;
 // 3 = FA deixa de ser obrigatória; 4 = permite folgas coladas fora da FA (com custo);
 // 5 = permite 1 dia seguido a mais. Retorna array de booleanos (true = folga) ou null.
+// Mínimo de folgas no mês que a regra das 2 por semana já exige (cada semana "dona" do mês vale 2;
+// a 1ª semana cortada desconta as folgas que a pessoa já teve no mês passado).
+function genWeekNeed(P, cfg){
+  if(!cfg.weekRule || P.noWeek) return 0;
+  const D = cfg.D, dows = cfg.dows;
+  let need = 0, d0 = 0;
+  while(d0 < D){
+    let e = d0; while(e < D - 1 && dows[e] !== 0) e++;
+    const inDays = e - d0 + 1;
+    const firstPartial = d0 === 0 && dows[0] !== 1;
+    const lastPartial = e === D - 1 && dows[e] !== 0;
+    if(!((firstPartial || lastPartial) && inDays < 4)){
+      need += 2;
+      if(firstPartial) need -= Math.min(2, P.weekOffPrev == null ? 2 : P.weekOffPrev);
+    }
+    d0 = e + 1;
+  }
+  return Math.max(0, need);
+}
 function genBestPattern(P, cfg, costOff, relax, opts){
   const D = cfg.D, dows = cfg.dows;
   const K = Math.min(P.K, 12); // folgas por pessoa = MÍNIMO: nunca menos que isso
   // opts.extraOff (último recurso, avisado na tela): 1 folga a mais, nunca mais que isso e só se não passar do máximo do mês
-  const Kmax = (opts && opts.extraOff && K + 1 <= (cfg.maxOffs || 9)) ? K + 1 : K;
+  const xo = opts && opts.extraOff ? (opts.extraOff === 2 ? 2 : 1) : 0; // folgas a mais: 1 (padrão) ou 2 (só quando nada mais fecha)
+  const Kmax = Math.max((xo === 2 || (xo === 1 && K + 1 <= (cfg.maxOffs || 9))) ? K + xo : K, genWeekNeed(P, cfg)); // a regra semanal pode exigir mais que o mínimo
   const W = cfg.W + (relax >= 5 ? 1 : 0);
   const SW = cfg.SW;
   const sunRule = P.sunRule && relax < 2;
   // opts (só usado como último recurso, e sempre avisado na tela): sunExtra = permite 1 domingo de folga a mais;
   // faOptional = a FA deixa de ser obrigatória neste mês
-  const maxSun = sunRule ? Math.max(1, P.forcedSundays) + ((opts && opts.sunExtra) ? 1 : 0) : 0;
+  const fem = sunRule && !!P.fem;
+  const minSun = fem ? Math.min(2, Math.ceil(dows.filter(w => w === 0).length / 2)) : 1;
+  const maxSun = sunRule ? Math.max(fem ? 2 : 1, P.forcedSundays) + ((opts && opts.sunExtra) ? 1 : 0) : 0;
   const faEnabled = P.faMode === 'must';
   const mustEnd = faEnabled && relax < 3 && !(opts && opts.faOptional);
   const adjOk = relax >= 4;
+  // Regra semanal: no mínimo 2 folgas em cada semana (segunda a domingo), contando os dias da semana que caem no mês vizinho.
+  const weekRule = !!cfg.weekRule && !P.noWeek;
+  const C = weekRule ? 3 : 1; // folgas já contadas na semana atual (0, 1 ou 2 ou mais)
+  // Semana cortada pela virada do mês: quem cobra as 2 folgas é o mês que tem pelo menos 4 dos 7 dias dela
+  // (assim o total de folgas fica certo de um mês para o outro).
+  const lastDow = dows[D - 1];
+  const lastIn = ((lastDow + 6) % 7) + 1;           // dias da última semana que estão neste mês
+  const needLast = (weekRule && lastDow !== 0 && lastIn >= 4) ? 2 : 0;
+  const firstIn = 7 - ((dows[0] + 6) % 7);          // dias da 1ª semana que estão neste mês
+  const firstOwned = firstIn >= 4;
   const O = Kmax + 1, R = W + 1, S = maxSun + 1, T = SW + 1, F = 4, A = faEnabled ? 2 : 1;
   // índice do estado: o (folgas), r (dias seguidos), s (domingos de folga), t (domingos seguidos
   // trabalhados), f (0 = ontem trabalhou, 1 = ontem folga solta, 2 = ontem foi o 1º dia da FA, 3 = ontem fechou um par de folgas), a (FA já usada)
-  const sF = A, sT = F * A, sS = T * sT, sR = S * sS, sO = R * sR;
+  const sC = A, sF = C * A, sT = F * sF, sS = T * sT, sR = S * sS, sO = R * sR;
   const size = O * sO;
   const need = (D + 1) * size;
   if(!_genBuf || _genBuf.length < need) _genBuf = new Float64Array(need);
   const V = _genBuf;
 
   const endBase = D * size;
-  for(let o = 0; o < O; o++) for(let r = 0; r < R; r++) for(let s = 0; s < S; s++) for(let t = 0; t < T; t++) for(let f = 0; f < F; f++) for(let a = 0; a < A; a++){
-    const ok = (o >= K && o <= Kmax) && (!sunRule || s >= 1) && (!mustEnd || a === 1) && f !== 2;
-    V[endBase + o*sO + r*sR + s*sS + t*sT + f*sF + a] = ok ? 0 : GEN_INF;
+  for(let o = 0; o < O; o++) for(let r = 0; r < R; r++) for(let s = 0; s < S; s++) for(let t = 0; t < T; t++) for(let f = 0; f < F; f++) for(let c = 0; c < C; c++) for(let a = 0; a < A; a++){
+    const ok = (o >= K && o <= Kmax) && (!sunRule || s >= minSun) && (!mustEnd || a === 1) && f !== 2 && c >= needLast;
+    V[endBase + o*sO + r*sR + s*sS + t*sT + f*sF + c*sC + a] = ok ? 0 : GEN_INF;
   }
 
   const res = new Float64Array(6); // [custoFolga, idxFolga, custoFA, idxFA, custoTrab, idxTrab]
-  function evalState(d, o, r, s, t, f, a){
+  function evalState(d, o, r, s, t, f, c, a){
     const nxt = (d + 1) * size;
     const dow = dows[d], isSun = dow === 0;
     const forced = P.forced[d];
-    const sunOffOk = !sunRule || !isSun || s < maxSun;
+    const sunOffOk = !isSun || ((!P.noSunday || forced) && (!sunRule || (s < maxSun && (!fem || forced || t > 0))));
     const ns = (sunRule && isSun) ? s + 1 : s;
     const nt = (sunRule && isSun) ? 0 : t;
     res[0] = GEN_INF; res[2] = GEN_INF; res[4] = GEN_INF;
+    // semana (segunda a domingo): no domingo ela fecha e precisa ter 2 folgas; depois o contador recomeça
+    const weekEnd = weekRule && isSun;
+    const cOff = weekRule ? Math.min(2, c + 1) : 0;
+    const cOffNext = weekEnd ? 0 : cOff, cWorkNext = weekEnd ? 0 : c;
+    const offWeekOk = !weekEnd || cOff >= 2, workWeekOk = !weekEnd || c >= 2;
     // folga comum (ou 2º dia da FA, quando f === 2). Nunca 3 folgas seguidas: o máximo são 2,
     // e o par só vale se for FA (dia pedido NÃO dá exceção: um dia pedido não pode ficar colado numa folga comum).
     // f: 0 = ontem trabalhou, 1 = ontem folga solta, 2 = ontem 1º dia da FA, 3 = ontem fechou um par de folgas
-    if(o < Kmax && sunOffOk){
+    if(o < Kmax && sunOffOk && offWeekOk){
       let ok = false, pen = 0, nf = 1;
       if(f === 0) ok = true;
       else if(f === 2){ ok = true; nf = 3; }
@@ -3483,22 +3520,22 @@ function genBestPattern(P, cfg, costOff, relax, opts){
         if(forced && d > 1 && P.forced[d-1] && P.forced[d-2]){ ok = true; nf = 3; } // sequência toda pedida pelo usuário
       }
       if(ok){
-        const idx = (o+1)*sO + 0*sR + ns*sS + nt*sT + nf*sF + a;
+        const idx = (o+1)*sO + 0*sR + ns*sS + nt*sT + nf*sF + cOffNext*sC + a;
         const v = V[nxt + idx];
         if(v < GEN_INF){ res[0] = costOff[d] + pen + v; res[1] = idx; }
       }
     }
     // 1º dia da FA. Sábado (sáb+dom): é o dia da FA e zera a contagem de dias seguidos.
     // Domingo (dom+seg): ainda conta na sequência; quem zera é a segunda (FA).
-    if(faEnabled && a === 0 && f === 0 && o < Kmax && sunOffOk && (dow === 6 || dow === 0) && d + 1 < D && (dow === 6 || r < W)){
-      const idx = (o+1)*sO + (dow === 6 ? 0 : r+1)*sR + ns*sS + nt*sT + 2*sF + 1;
+    if(faEnabled && a === 0 && f === 0 && o < Kmax && sunOffOk && offWeekOk && (dow === 6 || dow === 0) && d + 1 < D && (dow === 6 || r < W)){
+      const idx = (o+1)*sO + (dow === 6 ? 0 : r+1)*sR + ns*sS + nt*sT + 2*sF + cOffNext*sC + 1;
       const v = V[nxt + idx];
       if(v < GEN_INF){ res[2] = costOff[d] + v; res[3] = idx; }
     }
     // trabalho
-    if(f !== 2 && !forced && r < W && (!sunRule || !isSun || t < SW)){
+    if(f !== 2 && !forced && r < W && (!sunRule || !isSun || (t < SW && (!fem || t === 0 || s >= maxSun))) && workWeekOk){
       const wt = (sunRule && isSun) ? t + 1 : t;
-      const idx = o*sO + (r+1)*sR + s*sS + wt*sT + 0*sF + a;
+      const idx = o*sO + (r+1)*sR + s*sS + wt*sT + 0*sF + cWorkNext*sC + a;
       const v = V[nxt + idx];
       if(v < GEN_INF){ res[4] = v; res[5] = idx; }
     }
@@ -3510,20 +3547,22 @@ function genBestPattern(P, cfg, costOff, relax, opts){
     // nem faltar mais folgas do que dias restantes. O resto fica como inviável.
     V.fill(GEN_INF, base, base + size);
     const oLo = Math.max(0, K - (D - d)), oHi = Math.min(Kmax, d);
-    for(let o = oLo; o <= oHi; o++) for(let r = 0; r < R; r++) for(let s = 0; s < S; s++) for(let t = 0; t < T; t++) for(let f = 0; f < F; f++) for(let a = 0; a < A; a++){
-      evalState(d, o, r, s, t, f, a);
+    for(let o = oLo; o <= oHi; o++) for(let r = 0; r < R; r++) for(let s = 0; s < S; s++) for(let t = 0; t < T; t++) for(let f = 0; f < F; f++) for(let c = 0; c < C; c++) for(let a = 0; a < A; a++){
+      evalState(d, o, r, s, t, f, c, a);
       let best = res[0];
       if(res[2] < best) best = res[2];
       if(res[4] < best) best = res[4];
-      V[base + o*sO + r*sR + s*sS + t*sT + f*sF + a] = best;
+      V[base + o*sO + r*sR + s*sS + t*sT + f*sF + c*sC + a] = best;
     }
   }
 
-  let o = 0, r = Math.min(P.carryWork, W), s = 0, t = sunRule ? Math.min(P.carrySun, SW) : 0, f = 0, a = 0;
-  if(V[o*sO + r*sR + s*sS + t*sT + f*sF + a] >= GEN_INF) return null;
+  // 1ª semana cortada pelo começo do mês: soma as folgas que a pessoa já teve nos dias dela no mês passado
+  let c = weekRule ? ((!firstOwned) ? 2 : (dows[0] === 1) ? 0 : Math.min(2, (P.weekOffPrev == null ? 2 : P.weekOffPrev) + ((opts && opts.weekFirst) || 0))) : 0;
+  let o = 0, r = Math.min(P.carryWork, W), s = 0, t = fem ? (P.lastSunOff ? 0 : 1) : sunRule ? Math.min(P.carrySun, SW) : 0, f = 0, a = 0;
+  if(V[o*sO + r*sR + s*sS + t*sT + f*sF + c*sC + a] >= GEN_INF) return null;
   const off = new Array(D).fill(false);
   for(let d = 0; d < D; d++){
-    evalState(d, o, r, s, t, f, a);
+    evalState(d, o, r, s, t, f, c, a);
     let idx, isOff;
     if(res[0] <= res[2] && res[0] <= res[4] && res[0] < GEN_INF){ idx = res[1]; isOff = true; }
     else if(res[2] <= res[4] && res[2] < GEN_INF){ idx = res[3]; isOff = true; }
@@ -3534,7 +3573,8 @@ function genBestPattern(P, cfg, costOff, relax, opts){
     r = Math.floor(rem / sR); rem -= r * sR;
     s = Math.floor(rem / sS); rem -= s * sS;
     t = Math.floor(rem / sT); rem -= t * sT;
-    f = Math.floor(rem / sF); a = rem - f * sF;
+    f = Math.floor(rem / sF); rem -= f * sF;
+    c = Math.floor(rem / sC); a = rem - c * sC;
   }
   return off;
 }
@@ -3568,7 +3608,23 @@ function genValidate(cfg, offs, exc){
     const sunRule = P.sunRule && !P._sunRelaxed;
     const count = a.filter(Boolean).length;
     if(count < need) issues.push(`${P.name}: ${count} folga(s), abaixo da meta de ${need}`);
-    if(count > P.K + ((ex && ex.extraOff) ? 1 : 0)) issues.push(`${P.name}: ${count} folgas, acima das ${P.K} definidas`);
+    if(count > Math.max(P.K + ((ex && ex.extraOff) ? (ex.extraOff === 2 ? 2 : 1) : 0), genWeekNeed(P, cfg))) issues.push(`${P.name}: ${count} folgas, acima das ${P.K} definidas`);
+
+    // semanas de segunda a domingo: no mínimo 2 folgas em cada uma (1ª semana soma o mês passado)
+    if(cfg.weekRule && !P.isNew && !P.flex && !P.noWeek){
+      let d0 = 0;
+      while(d0 < DD){
+        let e = d0; while(e < DD - 1 && dws[e] !== 0) e++;
+        let n = 0; for(let k = d0; k <= e; k++) if(a[k]) n++;
+        const inDays = e - d0 + 1;
+        const firstPartial = d0 === 0 && !s && dws[0] !== 1;
+        const lastPartial = e === DD - 1 && dws[e] !== 0;
+        if(firstPartial) n += Math.min(2, (P.weekOffPrev == null ? 2 : P.weekOffPrev) + ((ex && ex.weekFirst) || 0));
+        const need2 = ((firstPartial || lastPartial) && inDays < 4) ? 0 : 2;
+        if(n < need2){ issues.push(`${P.name}: só ${n} folga${n === 1 ? '' : 's'} na semana do dia ${d0 + 1 + s} (mínimo 2)`); break; }
+        d0 = e + 1;
+      }
+    }
 
     const faDays = genFaFirstDays(a, dws);
     const isFaFirst = new Array(DD).fill(false);
@@ -3609,9 +3665,15 @@ function genValidate(cfg, offs, exc){
         if(a[d]) { sunOff++; t = 0; }
         else { t++; if(t > cfg.SW && !chainBroken){ chainBroken = true; issues.push(`${P.name}: passa de ${cfg.SW} domingos seguidos sem folga (dia ${d+1+s})`); } }
       }
-      const allowed = Math.max(1, P.forcedSundays) + ((ex && ex.sunExtra) ? 1 : 0);
+      if(P.fem){
+        let prev = !!P.lastSunOff, seguidos = false;
+        for(let d = 0; d < DD; d++){ if(dws[d] !== 0) continue; if(a[d] && prev) seguidos = true; prev = a[d]; }
+        if(seguidos) issues.push(`${P.name}: domingos de folga seguidos (devem ser intercalados)`);
+        if(sunOff === 1) issues.push(`${P.name}: só 1 domingo de folga (o certo são 2)`);
+      }
+      const allowed = Math.max(P.fem ? 2 : 1, P.forcedSundays) + ((ex && ex.sunExtra) ? 1 : 0);
       if(sunOff === 0) issues.push(`${P.name}: nenhum domingo de folga no mês`);
-      else if(sunOff > allowed) issues.push(`${P.name}: ${sunOff} domingos de folga (o certo é 1)`);
+      else if(sunOff > allowed) issues.push(`${P.name}: ${sunOff} domingos de folga (o certo é ${P.fem ? 2 : 1})`);
     }
   });
   for(let d = 0; d < D; d++){
@@ -3675,8 +3737,11 @@ const GEN_MAX_WORK = 5; // regra fixa: no máximo 5 dias seguidos trabalhando
 // extraOff = 1 folga a mais (nunca 2 a mais). Nunca mexe nos 5 dias seguidos nem deixa alguém com menos folgas que o mínimo.
 // Sempre aparece como aviso no resultado.
 const GEN_EXC_LADDER = [
-  { extraOff: true }, { faOptional: true }, { extraOff: true, faOptional: true }
-]; // nunca um 2º domingo de folga: cada pessoa só tem direito a 1 domingo no mês
+  { extraOff: true }, { weekFirst: 1 }, { extraOff: true, weekFirst: 1 }, { weekFirst: 2 }, { extraOff: true, weekFirst: 2 },
+  { extraOff: 2 }, { extraOff: 2, weekFirst: 1 }, { extraOff: 2, weekFirst: 2 },
+  { faOptional: true }, { extraOff: true, faOptional: true }, { weekFirst: 1, faOptional: true }, { weekFirst: 2, faOptional: true },
+  { extraOff: true, weekFirst: 2, faOptional: true }
+]; // weekFirst = a 1ª semana do mês (que começa no mês passado) fica com 1 ou 2 folgas a menos que o mínimo // nunca um 2º domingo de folga: cada pessoa só tem direito a 1 domingo no mês
 // meta da Limpeza: no máximo 1 pessoa de folga por dia, ou seja, sempre (nº da Limpeza − 1) disponíveis
 // (3 pessoas → pelo menos 2; 4 pessoas → pelo menos 3...). Vale para o maior número de dias possível.
 function genCleanMinFor(n){ return Math.max(0, n - 1); }
@@ -4023,11 +4088,11 @@ function genPrecheckFast(cfg){
     }
   });
   cfg.people.forEach(P => {
-    if(P.sunRule && P.forcedSundays > 1){
+    if(P.sunRule && P.forcedSundays > (P.fem ? 2 : 1)){
       items.push({
         title: P.name,
-        detail: 'pediu mais de 1 domingo de folga. O limite é 1 por mês.',
-        fix: `Deixe só 1 domingo pedido.`
+        detail: `pediu domingos demais. O limite é ${P.fem ? 2 : 1} por mês.`,
+        fix: `Deixe só ${P.fem ? 2 : 1} domingo(s) pedido(s).`
       });
     }
   });
@@ -4068,7 +4133,7 @@ function genPrecheckFast(cfg){
     });
   }
   const sundays = cfg.dows.filter(w => w === 0).length;
-  const needSun = pool.reduce((s, i) => s + (cfg.people[i].sunRule ? Math.max(1, cfg.people[i].forcedSundays) : 0), 0);
+  const needSun = pool.reduce((s, i) => s + (cfg.people[i].sunRule ? Math.max(cfg.people[i].fem ? 2 : 1, cfg.people[i].forcedSundays) : 0), 0);
   if(sundays && needSun > sundays * cap){
     items.push({
       title: 'Domingos de folga',
@@ -4347,7 +4412,10 @@ function genPoolCount(){ return genRampPeople().length; }
 function genAutoMinAvail(){
   const R = genPoolCount();
   const D = genDayInfo(gen.year, gen.month).D;
-  let a = R - Math.ceil(R * gen.rules.offs / D);
+  // a regra das 2 folgas por semana pode pedir mais folgas que o mínimo: o padrão já conta isso
+  const dI = genDayInfo(gen.year, gen.month);
+  const Keff = Math.max(gen.rules.offs, genWeekNeed({ weekOffPrev: 1 }, { weekRule: true, D: dI.D, dows: dI.dows }));
+  let a = R - (Math.floor(R * Keff / D) + 1);
   // dias em que várias pessoas pediram folga: o mínimo automático já abre espaço para esses pedidos
   const ramp = new Set(genRampPeople().map(p => p.id)), per = {};
   Object.keys(gen.requests || {}).forEach(pid => {
@@ -4499,11 +4567,24 @@ function genPrefillFa(){
 // Exceção: pessoas que têm o sábado fixo (religião) e também o domingo do mês já ganham a
 // folga agrupada naturalmente; para elas a regra de FA não se aplica ('free' = nem obriga, nem proíbe).
 const GEN_NO_FA_NAMES = ['josue marques'];
+// Mulheres (pelo primeiro nome): 2 domingos de folga no mês, intercalados (folga um, trabalha o outro).
+const GEN_NOMES_F = ['beatriz','raquel','isabel','isabele','isabelle','isabelly','ester','esther','ruth','rute','miriam','mirian','ingrid','iris','thais','tais','lais','liz','carmen','monique','michele','michelle','gisele','giselle','daniele','danielle','daniely','daniele','kelly','keli','evelyn','evelin','yasmin','jasmin','karen','vivian','lilian','suelen','suellen','ellen','helen','aline','viviane','cristiane','cristiene','eliane','elaine','luciane','rosane','simone','solange','ivone','yvone','alice','clarice','berenice','nicole','louise','rayane','raiane','tatiane','josiane','adriane','liliane','mariane','thaiane','taiane','jaqueline','jacqueline','caroline','pauline','franciele','francielle','gabrielle','emanuele','emanuelle','rafaelle','dayane','daiane','jane','rose','nathaly','natali','stefany','stephanie','ketlin','kethlen','mirela'];
+const GEN_NOMES_M_COM_A = ['luca','lucca','josua','joshua','nikita','juca','mica','jonata','sena'];
+function genIsFemaleName(name){
+  const first = normalizeText(name || '').trim().split(/\s+/)[0];
+  if(!first || GEN_NOMES_M_COM_A.includes(first)) return false;
+  return GEN_NOMES_F.includes(first) || /a$/.test(first);
+}
+function genLastSundayOff(personId, year, month){
+  const d = new Date(year, month, 0);
+  d.setDate(d.getDate() - d.getDay());
+  return isOff(personId, iso(d.getFullYear(), d.getMonth(), d.getDate()));
+}
 function genIsNoFaPerson(p){
   return !!p && GEN_NO_FA_NAMES.includes(normalizeText(p.name).trim().replace(/\s+/g, ' '));
 }
 function genFaMode(pid, fixedDows){
-  if(genIsNoFaPerson((state.people || []).find(x => x.id === pid))) return 'free';
+  if(genIsNoFaPerson((state.people || []).find(x => x.id === pid))) return 'never'; // Josué: sábado fixo + 1 dia de semana, sem FA
   if(fixedDows && fixedDows.has(0)) return 'never';
   if(fixedDows && fixedDows.has(6)) return 'must';
   return gen.faLast.has(pid) ? 'never' : 'must';
@@ -4524,6 +4605,15 @@ function genCarryWork(personId, year, month){
   let cur = addDaysToIso(iso(year, month, 1), -1);
   while(n < 12 && isWorkingDay(personId, cur)){ n++; cur = addDaysToIso(cur, -1); }
   return n;
+}
+// Folgas que a pessoa já teve nos dias da 1ª semana (segunda a domingo) que caem no mês passado.
+function genWeekOffsPrev(personId, year, month){
+  const back = (new Date(year, month, 1).getDay() + 6) % 7; // dias da semana antes do dia 1 (a semana começa na segunda)
+  if(back === 0) return 0;
+  if(!genHasRecentOffs(personId, year, month, 35)) return 2; // sem dados do mês passado: não força nada
+  let n = 0;
+  for(let k = 1; k <= back; k++) if(isOff(personId, addDaysToIso(iso(year, month, 1), -k))) n++;
+  return Math.min(2, n);
 }
 function genCarrySundays(personId, year, month){
   if(!genHasRecentOffs(personId, year, month, 63)) return 0;
@@ -4570,7 +4660,7 @@ function genBuildConfig(){
     const fixedMask = new Array(D).fill(false);
     const reqMask = new Array(D).fill(false);
     for(let d = 0; d < D; d++){
-      if(fixedDows.has(dows[d])){ forced[d] = true; fixedMask[d] = true; }
+      if(fixedDows.has(dows[d]) || (genIsNoFaPerson(p) && dows[d] === 6)){ forced[d] = true; fixedMask[d] = true; }
     }
     (gen.requests[p.id] ? [...gen.requests[p.id]] : []).forEach(day => {
       if(day >= 1 && day <= D){ forced[day - 1] = true; if(!fixedMask[day - 1]) reqMask[day - 1] = true; }
@@ -4579,11 +4669,16 @@ function genBuildConfig(){
     for(let d = 0; d < D; d++) if(forced[d]){ forcedCount++; if(dows[d] === 0) forcedSundays++; }
     return {
       id: p.id, name: p.name, forced, fixedMask, reqMask, forcedCount, forcedSundays,
-      sunRule: !fixedDows.has(0),
+      sunRule: !fixedDows.has(0) && !genIsNoFaPerson(p),
+      noSunday: genIsNoFaPerson(p),
+      fem: genIsFemaleName(p.name),
+      lastSunOff: genLastSundayOff(p.id, gen.year, gen.month),
       faMode: genFaMode(p.id, fixedDows),
       carryWork: genCarryWork(p.id, gen.year, gen.month),
       carrySun: genCarrySundays(p.id, gen.year, gen.month),
-      K: gen.rules.offs
+      weekOffPrev: genWeekOffsPrev(p.id, gen.year, gen.month),
+      // Josué: todos os sábados + 1 dia em cada semana
+      K: genIsNoFaPerson(p) ? Math.max(gen.rules.offs, dows.reduce((n, w, d) => n + (w === 6 ? (d >= 5 ? 2 : 1) : 0), 0)) : gen.rules.offs
     };
   });
   const groups = genActiveGroups(ids).map(g => g.map(id => ids.indexOf(id)));
@@ -4599,7 +4694,7 @@ function genBuildConfig(){
     year: gen.year, month: gen.month, D, dows, people: cfgPeople, groups, cleanIdx,
     boost: boost.some(Boolean) ? boost : null, rampIdx, boostMax,
     poolIdx: rampIdx, minAvail: genCurrentMinAvail(), poolMax: Math.max(0, rampIdx.length - genCurrentMinAvail()),
-    W: GEN_MAX_WORK, SW: gen.rules.maxSun, M: genCurrentM(),
+    weekRule: true, W: GEN_MAX_WORK, SW: gen.rules.maxSun, M: genCurrentM(),
     // o limite escolhido é a meta: pode ter dia com 1 a menos, mas nunca muito abaixo disso
     floor: Math.max(0, Math.min(genCurrentM() - 1, Math.floor(cfgPeople.reduce((n, P) => n + Math.max(P.K, P.forcedCount), 0) / D))),
     rules: { offs: gen.rules.offs }, maxOffs: MAX_OFF_DAYS_PER_MONTH
@@ -4987,7 +5082,7 @@ function genStep4(){
     </div>`;
   return `${genImpossibleHtml()}${genBoostWarnHtml()}
     <div class="gen-rule">
-      <div class="rtext"><div class="rtitle">Folgas por pessoa (mínimo)</div><div class="rhint">Ninguém fica com menos. Se for preciso para fechar, 1 pessoa pode ter 1 a mais (a tela avisa).</div></div>
+      <div class="rtext"><div class="rtitle">Folgas por pessoa (mínimo)</div><div class="rhint">Mínimo por pessoa. Toda semana (seg a dom) tem pelo menos 2 folgas, então alguns meses pedem 9 ou 10 (a tela avisa).</div></div>
       ${stepper('offs', r.offs)}
     </div>
     <div class="gen-rule">
@@ -5109,9 +5204,10 @@ function genOptionInner(i, noAnim){
   (sol.exc || []).forEach((e, k) => {
     if(!e) return;
     const why = [];
-    if(e.extraOff) why.push(`ficou com ${cfg.rules.offs + 1} folgas (1 a mais, para não passar de 5 dias seguidos)`);
+    if(e.extraOff) why.push(e.extraOff === 2 ? `ficou com ${cfg.rules.offs + 2} folgas (2 a mais, para fechar as 2 folgas por semana sem passar de 5 dias seguidos)` : `ficou com ${cfg.rules.offs + 1} folgas (1 a mais, para fechar a semana sem passar de 5 dias seguidos)`);
     if(e.sunExtra) why.push('ficou com 2 domingos de folga (as regras dele(a) não fecharam com só 1)');
     if(e.faOptional) why.push('ficou sem FA neste mês');
+    if(e.weekFirst) why.push('ficou com menos de 2 folgas na 1ª semana do mês (ela começa no mês passado)');
     excList.push(`<div class="gen-opt-meta" style="color:var(--amber);"><b>${genEsc(cfg.people[k].name)}</b>: ${why.join(' e ')}</div>`);
   });
   if(excList.length) meta += `<div class="gen-opt-meta" style="color:var(--amber);"><b>Exceção${excList.length > 1 ? 'ões' : ''}:</b></div>` + excList.join('');
@@ -5288,8 +5384,8 @@ function genMoveProblems(sol, pi, from, to){
   const problems = after.filter(x => !before.includes(x));
   // nunca um 2º domingo de folga para a mesma pessoa (vale mesmo que a escala gerada já tenha alguma exceção)
   const sunCount = arr => arr.reduce((n, v, d) => n + (v && cfg.dows[d] === 0 ? 1 : 0), 0);
-  if(cfg.dows[to] === 0 && sunCount(offs2[pi]) >= 2 && sunCount(offs2[pi]) > sunCount(sol.offs[pi])){
-    problems.unshift(`${P.name} já tem outro domingo de folga. Só 1 por mês.`);
+  if(cfg.dows[to] === 0 && sunCount(offs2[pi]) > (P.fem ? 2 : 1) && sunCount(offs2[pi]) > sunCount(sol.offs[pi])){
+    problems.unshift(`${P.name} já atingiu o limite de ${P.fem ? 2 : 1} domingo(s) de folga no mês.`);
   }
   if(cfg.softGroups){
     cfg.groups.forEach(g => {
@@ -5735,16 +5831,14 @@ function schedEditCellClick(e){
   const checkAdd = () => {
     if(isUnavailable(pid, ds)){ genEditMsg(`${nm} está indisponível em ${dlabel}. Libere o dia antes de marcar folga.`); return false; }
     if(cnt >= MAX_OFF_DAYS_PER_MONTH){ genEditMsg(`${nm} já tem ${MAX_OFF_DAYS_PER_MONTH} folgas no mês (máximo). Tire outra antes de adicionar.`); return false; }
-    // cada pessoa só tem direito a 1 domingo de folga no mês: não deixa marcar o segundo
+    // domingos de folga: homens 1 por mês; mulheres 2, intercalados
     if(new Date(y, m, d + 1).getDay() === 0){
+      const fem = genIsFemaleName(personName(pid));
       const Dm = new Date(y, m + 1, 0).getDate();
-      for(let k = 1; k <= Dm; k++){
-        if(k === d + 1 || new Date(y, m, k).getDay() !== 0) continue;
-        if(isOff(pid, iso(y, m, k))){
-          genEditMsg(`Não pode: ${nm} já tem folga no domingo ${k}. Só 1 domingo por mês.`);
-          return false;
-        }
-      }
+      let n = 0;
+      for(let k = 1; k <= Dm; k++) if(k !== d + 1 && new Date(y, m, k).getDay() === 0 && isOff(pid, iso(y, m, k))) n++;
+      if(n >= (fem ? 2 : 1)){ genEditMsg(`Não pode: ${nm} já tem ${n} domingo(s) de folga no mês.`); return false; }
+      if(fem && (isOff(pid, addDaysToIso(ds, -7)) || isOff(pid, addDaysToIso(ds, 7)))){ genEditMsg(`Não pode: os domingos de ${nm} precisam ser intercalados.`); return false; }
     }
     const clash = coverageConflictsFor(pid, ds);
     if(clash.length){
@@ -5893,7 +5987,7 @@ function genBuildAppendConfig(flex){
   const offsVal = genAppendOffsVal();
   const mkNew = p => {
     const none = new Array(D).fill(false);
-    return { id: p.id, name: p.name, forced: none.slice(), fixedMask: none.slice(), reqMask: none.slice(), forcedCount: 0, forcedSundays: 0,
+    return { id: p.id, name: p.name, fem: genIsFemaleName(p.name), lastSunOff: false, forced: none.slice(), fixedMask: none.slice(), reqMask: none.slice(), forcedCount: 0, forcedSundays: 0,
       sunRule: true, faMode: genIsNoFaPerson(p) ? 'free' : ((gen.appendFa || {})[p.id] === false ? 'never' : 'must'), carryWork: 0, carrySun: 0, K: offsVal, isNew: true, startDay: startIdx };
   };
   const mkOld = p => {
@@ -5902,7 +5996,7 @@ function genBuildAppendConfig(flex){
     dayList((state.requestedOffDays || {})[p.id]).forEach(d => { req[d - 1] = true; });
     let n = 0, sun = 0;
     forced.forEach((v, d) => { if(v){ n++; if(dows[d] === 0) sun++; } });
-    return { id: p.id, name: p.name, forced, fixedMask: new Array(D).fill(false), reqMask: req, forcedCount: n, forcedSundays: sun,
+    return { id: p.id, name: p.name, fem: genIsFemaleName(p.name), lastSunOff: genLastSundayOff(p.id, gen.year, gen.month), forced, fixedMask: new Array(D).fill(false), reqMask: req, forcedCount: n, forcedSundays: sun,
       sunRule: true, faMode: 'must', carryWork: 0, carrySun: 0, K: n, frozen: true };
   };
   // Modo flexível: quem já estava na escala pode ter folgas reagrupadas (só dos dias de entrada em diante).
@@ -6055,19 +6149,25 @@ async function genGenerate(animate){
       }
       let note = null;
       if(!run.options.length && !append){
-        // com no máximo 1 pessoa com folga extra não fechou: libera até 4 pessoas com 1 folga a mais (nunca 2 a mais)
-        genSetLoadingSub('Testando 1 folga a mais…');
-        const cx = Object.assign({}, cfg, { maxExtra: 4 });
-        const rx = await genRun(cx, seed + 53, { want: 3 });
-        if(!gen || token !== gen.runToken) return;
-        if(rx.options.length){ run = rx; usedCfg = cx; note = 'Mais de uma pessoa precisou de 1 folga a mais (marcadas abaixo).'; }
+        // com no máximo 1 pessoa com folga extra não fechou: libera até 4 e, se preciso, todo mundo (sempre só 1 folga a mais, nunca 2)
+        for(const cap of [4, 999]){
+          genSetLoadingSub('Testando 1 folga a mais…');
+          const cx = Object.assign({}, cfg, { maxExtra: cap });
+          const rx = await genRun(cx, seed + 53 + (cap === 4 ? 0 : 7), { want: 3 });
+          if(!gen || token !== gen.runToken) return;
+          if(rx.options.length){
+            run = rx; usedCfg = cx;
+            note = cap === 4 ? 'Mais de uma pessoa precisou de 1 folga a mais (marcadas abaixo).' : 'Várias pessoas precisaram de 1 folga a mais por causa das 2 folgas por semana (marcadas abaixo).';
+            break;
+          }
+        }
       }
       if(!run.options.length && !append && cfg.poolIdx){
         // o mínimo escolhido não coube (ex.: várias pessoas que vêm de 5 dias seguidos precisam folgar no mesmo dia):
         // baixa de 1 em 1 (até 2) e avisa na tela com o número que realmente saiu
         for(let lower = 1; lower <= 4 && !run.options.length && cfg.minAvail - lower >= 0; lower++){
           genSetLoadingSub(`Ajustando o mínimo de disponíveis para ${cfg.minAvail - lower}…`);
-          const c2 = genApplyMinAvail(cfg, cfg.minAvail - lower);
+          const c2 = genApplyMinAvail(Object.assign({}, cfg, { maxExtra: 999 }), cfg.minAvail - lower);
           const r2 = await genRun(c2, seed + 41 + lower, { want: 3 });
           if(!gen || token !== gen.runToken) return;
           if(r2.options.length){ run = r2; usedCfg = c2; note = `Não coube com mínimo de ${cfg.minAvail} disponíveis. Saiu com ${c2.minAvail}.`; }
@@ -6906,7 +7006,7 @@ loadState();
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261218-205608';
+const APP_BUILD = '20261222-014226';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
