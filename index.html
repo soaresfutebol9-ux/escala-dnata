@@ -3475,7 +3475,7 @@ function genBestPattern(P, cfg, costOff, relax, opts){
   const maxSun = sunRule ? Math.max(fem ? 2 : 1, P.forcedSundays) + ((opts && opts.sunExtra) ? 1 : 0) : 0;
   const faEnabled = P.faMode === 'must';
   const mustEnd = faEnabled && relax < 3 && !(opts && opts.faOptional);
-  const adjOk = relax >= 4;
+  const adjOk = false; // 5x2: nunca folgas seguidas
   // Regra semanal: no mínimo 2 folgas em cada semana (segunda a domingo), contando os dias da semana que caem no mês vizinho.
   const weekRule = !!cfg.weekRule && !P.noWeek;
   const C = weekRule ? 3 : 1; // folgas já contadas na semana atual (0, 1 ou 2 ou mais)
@@ -3506,7 +3506,7 @@ function genBestPattern(P, cfg, costOff, relax, opts){
     const nxt = (d + 1) * size;
     const dow = dows[d], isSun = dow === 0;
     const forced = P.forced[d];
-    const sunOffOk = !isSun || ((!P.noSunday || forced) && (!sunRule || (s < maxSun && (!fem || forced || t > 0))));
+    const sunOffOk = !isSun || ((!sunRule || (s < maxSun && (!fem || forced || t > 0))));
     const ns = (sunRule && isSun) ? s + 1 : s;
     const nt = (sunRule && isSun) ? 0 : t;
     res[0] = GEN_INF; res[2] = GEN_INF; res[4] = GEN_INF;
@@ -3524,6 +3524,7 @@ function genBestPattern(P, cfg, costOff, relax, opts){
       else if(f === 2){ ok = true; nf = 3; }
       else if(f === 1){
         if(forced && d > 0 && P.forced[d-1]){ ok = true; nf = 3; }                 // pedidos colados: o usuário quis assim
+        else if(P.josue && isSun){ ok = true; nf = 3; }                            // exceção: Josué (sábado + 1 domingo)
         else if(adjOk){ ok = true; pen = 150; nf = 3; }
       }else if(f === 3){
         if(forced && d > 1 && P.forced[d-1] && P.forced[d-2]){ ok = true; nf = 3; } // sequência toda pedida pelo usuário
@@ -3594,11 +3595,7 @@ function genFaLabelDays(a, dows){
 }
 // Dias que são o 1º dia de uma FA (duas folgas seguidas em sáb+dom ou dom+seg).
 function genFaFirstDays(a, dows){
-  const out = [];
-  for(let d = 0; d < a.length - 1; d++){
-    if(a[d] && a[d+1] && (dows[d] === 6 || dows[d] === 0)) out.push(d);
-  }
-  return out;
+  return []; // folga agrupada (FA) não existe mais (escala 5x2)
 }
 
 function genValidate(cfg, offs, exc){
@@ -4593,10 +4590,7 @@ function genIsNoFaPerson(p){
   return !!p && GEN_NO_FA_NAMES.includes(normalizeText(p.name).trim().replace(/\s+/g, ' '));
 }
 function genFaMode(pid, fixedDows){
-  if(genIsNoFaPerson((state.people || []).find(x => x.id === pid))) return 'never'; // Josué: sábado fixo + 1 dia de semana, sem FA
-  if(fixedDows && fixedDows.has(0)) return 'never';
-  if(fixedDows && fixedDows.has(6)) return 'must';
-  return gen.faLast.has(pid) ? 'never' : 'must';
+  return 'never';
 }
 
 // ---- montagem da config para o motor ----
@@ -4678,16 +4672,16 @@ function genBuildConfig(){
     for(let d = 0; d < D; d++) if(forced[d]){ forcedCount++; if(dows[d] === 0) forcedSundays++; }
     return {
       id: p.id, name: p.name, forced, fixedMask, reqMask, forcedCount, forcedSundays,
-      sunRule: !fixedDows.has(0) && !genIsNoFaPerson(p),
-      noSunday: genIsNoFaPerson(p),
+      sunRule: !fixedDows.has(0),
+      josue: genIsNoFaPerson(p),
       fem: genIsFemaleName(p.name),
       lastSunOff: genLastSundayOff(p.id, gen.year, gen.month),
       faMode: genFaMode(p.id, fixedDows),
       carryWork: genCarryWork(p.id, gen.year, gen.month),
       carrySun: genCarrySundays(p.id, gen.year, gen.month),
       weekOffPrev: genWeekOffsPrev(p.id, gen.year, gen.month),
-      // Josué: todos os sábados + 1 dia em cada semana
-      K: genIsNoFaPerson(p) ? Math.max(gen.rules.offs, dows.reduce((n, w, d) => n + (w === 6 ? (d >= 5 ? 2 : 1) : 0), 0)) : gen.rules.offs
+      // Josué: todos os sábados + 1 dia em cada semana + 1 domingo no mês
+      K: genIsNoFaPerson(p) ? Math.max(gen.rules.offs, dows.reduce((n, w, d) => n + (w === 6 ? (d >= 5 ? 2 : 1) : 0), 1)) : gen.rules.offs
     };
   });
   const groups = genActiveGroups(ids).map(g => g.map(id => ids.indexOf(id)));
@@ -4910,7 +4904,7 @@ function genCalHtml(pid, set, D, dows){
 function genStep1(){
   const people = genSelectedPeople();
   const { D, dows } = genDayInfo(gen.year, gen.month);
-  let html = `<p class="gen-lead">Alguém pediu <b>folga em dia específico</b> em ${genMonthName()}? Toque no nome e marque os dias. Só a FA pode ter 2 folgas juntas.</p>`;
+  let html = `<p class="gen-lead">Alguém pediu <b>folga em dia específico</b> em ${genMonthName()}? Toque no nome e marque os dias. Evite marcar dias seguidos (escala 5x2).</p>`;
   people.forEach(p => {
     const set = gen.requests[p.id] || new Set();
     const open = gen.openReq === p.id;
@@ -5190,7 +5184,6 @@ function genFnLegendHtml(){
 function genLegendHtml(){
   return genFnLegendHtml() + `<div class="gen-legend">
       <span><i style="background:var(--c-folga)"></i>Folga</span>
-      <span><i style="background:var(--accent)"></i>FA (folga agrupada)</span>
       <span><i style="background:var(--c-desejada)"></i>Dia pedido</span>
       <span><i style="background:#991B1B"></i>Indisponível</span>
       <span><i style="background:rgba(255,107,53,0.25)"></i>Fim de semana</span>
@@ -5201,12 +5194,12 @@ function genOptionInner(i, noAnim){
   const sol = options[i];
   const maxLoad = Math.max(...sol.load);
   const withFa = cfg.people.filter((P, k) => genFaFirstDays(sol.offs[k], cfg.dows).length > 0).length;
-  let meta = `<div class="gen-opt-meta">No máximo ${maxLoad} pessoa${maxLoad > 1 ? 's' : ''} de folga no mesmo dia · ${withFa} com FA</div>`;
+  let meta = `<div class="gen-opt-meta">No máximo ${maxLoad} pessoa${maxLoad > 1 ? 's' : ''} de folga no mesmo dia</div>`;
   if(sol.poolOff && cfg.poolIdx && !cfg.append){
     const R = cfg.poolIdx.length;
     const av = sol.poolOff.map(n => R - n);
     const lo = Math.min(...av), hi = Math.max(...av);
-    meta = `<div class="gen-opt-meta">Disponíveis por dia: ${lo === hi ? lo : `de ${lo} a ${hi}`} (mínimo pedido: ${cfg.minAvail}) · ${withFa} com FA</div>`;
+    meta = `<div class="gen-opt-meta">Disponíveis por dia: ${lo === hi ? lo : `de ${lo} a ${hi}`} (mínimo pedido: ${cfg.minAvail})</div>`;
   }
   if(gen.result && gen.result.note) meta += `<div class="gen-opt-meta" style="color:var(--amber);">${genEsc(gen.result.note)}</div>`;
   const excList = [];
@@ -5849,6 +5842,11 @@ function schedEditCellClick(e){
       if(n >= (fem ? 2 : 1)){ genEditMsg(`Não pode: ${nm} já tem ${n} domingo(s) de folga no mês.`); return false; }
       if(fem && (isOff(pid, addDaysToIso(ds, -7)) || isOff(pid, addDaysToIso(ds, 7)))){ genEditMsg(`Não pode: os domingos de ${nm} precisam ser intercalados.`); return false; }
     }
+    // 5x2: sem folgas seguidas (só o Josué, no sábado + domingo)
+    const wd = new Date(y, m, d + 1).getDay(), josue = genIsNoFaPerson(state.people.find(x => x.id === pid));
+    if((isOff(pid, addDaysToIso(ds, -1)) && !(josue && wd === 0)) || (isOff(pid, addDaysToIso(ds, 1)) && !(josue && wd === 6))){
+      genEditMsg(`Não pode: ${nm} ficaria com folgas seguidas.`); return false;
+    }
     const clash = coverageConflictsFor(pid, ds);
     if(clash.length){
       genEditMsg(`Não pode: ${joinNamesPT(clash)} já ${clash.length > 1 ? 'estão' : 'está'} de folga em ${dlabel} (restrição de folga).`);
@@ -5997,7 +5995,7 @@ function genBuildAppendConfig(flex){
   const mkNew = p => {
     const none = new Array(D).fill(false);
     return { id: p.id, name: p.name, fem: genIsFemaleName(p.name), lastSunOff: false, forced: none.slice(), fixedMask: none.slice(), reqMask: none.slice(), forcedCount: 0, forcedSundays: 0,
-      sunRule: true, faMode: genIsNoFaPerson(p) ? 'free' : ((gen.appendFa || {})[p.id] === false ? 'never' : 'must'), carryWork: 0, carrySun: 0, K: offsVal, isNew: true, startDay: startIdx };
+      sunRule: true, faMode: 'never', josue: genIsNoFaPerson(p), carryWork: 0, carrySun: 0, K: offsVal, isNew: true, startDay: startIdx };
   };
   const mkOld = p => {
     const forced = new Array(D).fill(false), req = new Array(D).fill(false);
@@ -6006,7 +6004,7 @@ function genBuildAppendConfig(flex){
     let n = 0, sun = 0;
     forced.forEach((v, d) => { if(v){ n++; if(dows[d] === 0) sun++; } });
     return { id: p.id, name: p.name, fem: genIsFemaleName(p.name), lastSunOff: genLastSundayOff(p.id, gen.year, gen.month), forced, fixedMask: new Array(D).fill(false), reqMask: req, forcedCount: n, forcedSundays: sun,
-      sunRule: true, faMode: 'must', carryWork: 0, carrySun: 0, K: n, frozen: true };
+      sunRule: true, faMode: 'never', josue: genIsNoFaPerson(p), carryWork: 0, carrySun: 0, K: n, frozen: true };
   };
   // Modo flexível: quem já estava na escala pode ter folgas reagrupadas (só dos dias de entrada em diante).
   const mkFlex = p => {
@@ -6103,7 +6101,7 @@ function genAppendStep1(){
       <button data-act="step" data-key="${key}" data-d="-1">−</button><span class="val">${val}</span><button data-act="step" data-key="${key}" data-d="1">+</button>
     </div>`;
   const faPeople = sortPeople(state.people.filter(p => gen.appendSel.has(p.id) && !genIsNoFaPerson(p)));
-  const faHtml = faPeople.length ? `<div class="gen-sec-title">Folga agrupada (FA)</div>
+  const faHtml = false ? `<div class="gen-sec-title">Folga agrupada (FA)</div>
     <p class="mini-hint" style="margin:0 0 8px;">Quem entra agora não tem histórico de FA. Quer que a folga agrupada (2 folgas seguidas em sáb+dom ou dom+seg) seja aplicada?</p>
     ${faPeople.map(p => { const on = (gen.appendFa || {})[p.id] !== false; return `<div class="gen-rule"><div class="rtext"><div class="rtitle">${genEsc(p.name)}</div></div>
       <div style="display:flex; gap:6px;"><button class="gen-opt-tab ${on ? 'on' : ''}" data-act="appendFa" data-pid="${p.id}" data-v="1">Com FA</button><button class="gen-opt-tab ${on ? '' : 'on'}" data-act="appendFa" data-pid="${p.id}" data-v="0">Sem FA</button></div></div>`; }).join('')}` : '';
@@ -7015,7 +7013,7 @@ loadState();
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261222-120000';
+const APP_BUILD = '20261222-130000';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
