@@ -4155,15 +4155,7 @@ function genPrecheckFast(cfg){
         : `Aumente o máximo por dia para ${Math.max(...crowded.map(x => x.n))} ou mude alguns pedidos.`
     });
   }
-  const sundays = cfg.dows.filter(w => w === 0).length;
-  const needSun = pool.reduce((s, i) => s + (cfg.people[i].sunRule ? Math.max(cfg.people[i].josue ? 1 : cfg.people[i].fem ? 3 : 2, cfg.people[i].forcedSundays) : 0), 0);
-  if(sundays && needSun > sundays * cap){
-    items.push({
-      title: 'Domingos de folga',
-      detail: `os domingos não comportam 1 domingo de folga para cada um com esse mínimo.`,
-      fix: cfg.poolIdx ? `Diminua o mínimo.` : `Aumente o limite de folgas por dia.`
-    });
-  }
+  // domingos não bloqueiam a geração: se não couber, o resultado mostra os dias abaixo do pedido
   return items;
 }
 
@@ -7190,7 +7182,7 @@ document.getElementById('conferirBtn').addEventListener('click', mostrarConferen
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261223-020000';
+const APP_BUILD = '20261223-030000';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
