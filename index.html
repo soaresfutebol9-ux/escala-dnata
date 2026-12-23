@@ -1321,7 +1321,11 @@
   .btn-row.escala-actions{ margin-bottom:18px; }
   .escala-actions > button{ flex:1 1 0; min-width:0; padding-left:4px; padding-right:4px; }
   .conf-card{ max-width:360px; }
-  .conf-card ul{ max-height:55vh; overflow:auto; text-align:left; padding-left:18px; }
+  .conf-list{ max-height:58vh; overflow:auto; text-align:left; margin-bottom:14px; }
+  .conf-list details{ border:1px solid var(--border); border-radius:12px; padding:10px 12px; margin-bottom:8px; }
+  .conf-list summary{ font-weight:700; cursor:pointer; }
+  .conf-list summary b{ float:right; color:var(--accent); }
+  .conf-item{ margin-top:10px; font-size:14px; } .conf-item small{ display:block; font-size:13px; color:var(--accent); }
   .virada{ border:1px solid var(--accent); border-radius:12px; padding:10px 12px; margin-bottom:12px; font-size:13px; max-height:30vh; overflow:auto; }
 </style>
 </head>
@@ -7052,46 +7056,61 @@ function mesSalvo(y, m){
   return rosterPeopleFor(y, m).some(p => Array.from({length: D}, (_, d) => d + 1).some(d => isOff(p.id, diaISO(y, m, d))));
 }
 function conferirEscala(y, m){
-  if(!mesSalvo(y, m)) return ['Não há folgas lançadas neste mês.'];
+  if(!mesSalvo(y, m)) return [{ nome: 'Sem folgas lançadas neste mês', itens: [] }];
   const D = new Date(y, m + 1, 0).getDate(), out = [], juntos = new Set();
   const dias = [...Array(D)].map((_, i) => i + 1), dow = d => new Date(y, m, d).getDay();
-  rosterPeopleFor(y, m).forEach(p => {
-    const off = d => isOff(p.id, diaISO(y, m, d)), add = t => out.push(`${p.name}: ${t}`);
-    const josue = genIsNoFaPerson(p), fem = genIsFemale(p), novo = isMidMonthJoiner(p.id, y, m);
+  const nomeDia = d => { const x = new Date(y, m, d); return `${['dom','seg','ter','qua','qui','sex','sáb'][x.getDay()]} ${x.getDate()}/${x.getMonth() + 1}`; };
+  const roster = rosterPeopleFor(y, m);
+  const livres = d => roster.filter(p => isWorkingDay(p.id, diaISO(y, m, d))).length;
+  // melhor dia para a folga: sem choque de cobertura, sem formar 3 seguidas, onde há mais gente
+  const sugerir = (p, cand) => {
+    const off = d => isOff(p.id, diaISO(y, m, d));
+    return cand.filter(d => d >= 1 && d <= D && isWorkingDay(p.id, diaISO(y, m, d))
+        && !coverageConflictsFor(p.id, diaISO(y, m, d)).length
+        && !((off(d-1) && off(d-2)) || (off(d-1) && off(d+1)) || (off(d+1) && off(d+2))))
+      .sort((a, b) => livres(b) - livres(a))[0];
+  };
+  const dica = d => d ? `Dê folga em ${nomeDia(d)} (${livres(d)} disponíveis hoje).` : 'Mova uma folga para esse período.';
+  roster.forEach(p => {
+    const off = d => isOff(p.id, diaISO(y, m, d)), trab = d => isWorkingDay(p.id, diaISO(y, m, d));
+    const itens = [], add = (problema, solucao) => itens.push({ problema, solucao });
+    const josue = genIsNoFaPerson(p), fem = genIsFemale(p);
+    const ausente = dias.some(d => !off(d) && !trab(d)); // férias, falta ou entrada no meio do mês
     const n = dias.filter(off).length, max = josue ? 10 : MAX_OFF_DAYS_PER_MONTH;
-    if(n > max || (!novo && n < MIN_OFF_DAYS_PER_MONTH)) add(`${n} folgas no mês`);
-    let run = 0;
-    for(let d = -5; d <= D; d++){
-      run = off(d) ? 0 : run + 1;
-      if(run === GEN_MAX_WORK + 1 && d >= 1 && !novo) add(`mais de ${GEN_MAX_WORK} dias seguidos (dia ${d})`);
-      if(d >= 1 && off(d) && off(d - 1) && off(d - 2)) add(`3 folgas seguidas até o dia ${d}`);
+    if(n > max) add(`${n} folgas no mês (máximo ${max}).`, `Retire ${n - max}.`);
+    if(!ausente && n < MIN_OFF_DAYS_PER_MONTH) add(`Só ${n} folgas no mês (mínimo ${MIN_OFF_DAYS_PER_MONTH}).`, `Faltam ${MIN_OFF_DAYS_PER_MONTH - n}.`);
+    let ini = null;
+    for(let d = -6; d <= D + 1; d++){
+      if(d <= D && trab(d)){ if(ini === null) ini = d; continue; }
+      if(ini !== null){
+        const fim = d - 1, tam = fim - ini + 1;
+        if(tam > GEN_MAX_WORK && fim >= 1){
+          const meio = []; for(let k = fim - GEN_MAX_WORK; k <= ini + GEN_MAX_WORK; k++) meio.push(k);
+          const sug = sugerir(p, meio) || sugerir(p, [ini + GEN_MAX_WORK]);
+          add(`Trabalha ${tam} dias seguidos, de ${nomeDia(ini)} a ${nomeDia(fim)}.`, dica(sug));
+        }
+      }
+      ini = null;
     }
     dias.filter(d => dow(d) === 1 && d + 6 <= D).forEach(d => {
-      const semana = [0,1,2,3,4,5,6].filter(k => off(d + k));
-      if(!novo && semana.length < 2) add(`menos de 2 folgas na semana de ${d} a ${d + 6}`);
-      if(josue && !novo && !semana.some(k => k < 5)) add(`sem folga de segunda a sexta entre ${d} e ${d + 4}`);
+      const sem = [0,1,2,3,4,5,6].map(k => d + k), folgas = sem.filter(off);
+      if(!ausente && folgas.length < 2) add(`Semana de ${d} a ${d + 6}: ${folgas.length ? 'só folga em ' + folgas.map(nomeDia).join(', ') : 'nenhuma folga'}.`, dica(sugerir(p, sem)));
     });
-    const dom = dias.filter(d => dow(d) === 0), folgou = dom.filter(off).length;
-    if(fem) dom.forEach(d => { if(off(d) === off(d - 7) && (d > 7 || mesSalvo(y, m - 1))) add(`domingo ${d} fora da alternância`); });
-    else{
-      if(!novo && (folgou < 1 || folgou > (josue ? 1 : 2))) add(`${folgou} domingos de folga`);
-      dom.forEach(d => { if(off(d) && off(d - 7)) add(`domingos de folga seguidos (dia ${d})`); });
+    const dom = dias.filter(d => dow(d) === 0), folgou = dom.filter(off);
+    if(fem) dom.forEach(d => { if(trab(d - 7) || off(d - 7)) if(off(d) === off(d - 7) && (d > 7 || mesSalvo(y, m - 1))) add(`Domingo ${d} fora da alternância.`, off(d) ? 'Ela deveria trabalhar nesse dia.' : 'Ela deveria folgar nesse dia.'); });
+    else if(!ausente){
+      const lim = josue ? 1 : 2;
+      if(!folgou.length) add('Nenhum domingo de folga.', dica(sugerir(p, dom)));
+      if(folgou.length > lim) add(`Folga ${folgou.length} domingos (${folgou.join(', ')}).`, `O limite é ${lim}.`);
+      dom.forEach(d => { if(off(d) && off(d - 7)) add(`Dois domingos seguidos, o último em ${d}.`, 'Mova um deles para um dia de semana.'); });
     }
-    if(josue) dias.filter(d => dow(d) === 6 && !off(d)).forEach(d => add(`trabalhando no sábado ${d}`));
+    if(josue) dias.filter(d => dow(d) === 6 && trab(d)).forEach(d => add(`Trabalha no sábado ${d}.`, 'Josué folga todo sábado.'));
     dias.filter(off).forEach(d => coverageConflictsFor(p.id, diaISO(y, m, d)).forEach(o => {
-      const k = [p.name, personName(o)].sort().join(' e ') + ` folgam juntos no dia ${d}`;
-      if(!juntos.has(k)){ juntos.add(k); out.push(k); }
+      const k = [p.name, personName(o)].sort().join(' e ') + `|${d}`;
+      if(!juntos.has(k)){ juntos.add(k); add(`Folga junto com ${personName(o)} em ${nomeDia(d)}.`, 'Mova a folga de um dos dois.'); }
     }));
+    if(itens.length) out.push({ nome: p.name, itens });
   });
-  // disponíveis nas rampas, comparando com o número escolhido no gerador
-  const meta = (typeof gen !== 'undefined' && gen && gen.rules) ? gen.rules.minAvail : null;
-  if(meta != null){
-    const rampa = new Set(genRampPeople().map(p => p.id)), equipe = rosterPeopleFor(y, m).filter(p => rampa.has(p.id));
-    dias.forEach(d => {
-      const disp = equipe.filter(p => !isOff(p.id, diaISO(y, m, d))).length;
-      if(disp !== meta) out.push(`Dia ${d}: ${disp} disponíveis (meta ${meta})`);
-    });
-  }
   return out;
 }
 // Lista, pessoa por pessoa, o que foi preciso flexibilizar para chegar no número pedido
@@ -7158,8 +7177,11 @@ function mostrarConferencia(){
   const lista = conferirEscala(calYear, calMonth);
   const bg = document.createElement('div');
   bg.className = 'upd-bg';
-  bg.innerHTML = `<div class="upd-card conf-card"><h3>${lista.length ? lista.length + ' ponto(s) para conferir' : 'Tudo dentro das regras'}</h3>
-    <ul>${lista.map(t => `<li>${genEsc(t)}</li>`).join('')}</ul><button type="button">Fechar</button></div>`;
+  const total = lista.reduce((n, g) => n + g.itens.length, 0);
+  bg.innerHTML = `<div class="upd-card conf-card"><h3>${capFirst(MONTHS[calMonth])}: ${total ? lista.length + ' pessoa(s) para ajustar' : (lista.length ? 'nada para conferir' : 'tudo dentro das regras')}</h3>
+    <div class="conf-list">${lista.map((g, i) => `<details${i === 0 ? ' open' : ''}><summary>${genEsc(g.nome)}${g.itens.length ? ` <b>${g.itens.length}</b>` : ''}</summary>
+      ${g.itens.map(t => `<div class="conf-item"><div>${genEsc(t.problema)}</div><small>→ ${genEsc(t.solucao)}</small></div>`).join('')}</details>`).join('')}</div>
+    <button type="button">Fechar</button></div>`;
   bg.addEventListener('click', e => { if(e.target === bg || e.target.tagName === 'BUTTON') bg.remove(); });
   document.body.appendChild(bg);
 }
@@ -7168,7 +7190,7 @@ document.getElementById('conferirBtn').addEventListener('click', mostrarConferen
 // ---------- Aviso de atualização: confirma na tela que o arquivo novo carregou ----------
 // APP_BUILD é um código interno que muda a cada alteração do arquivo (não aparece na tela).
 // Se o código que abriu agora é diferente do último que este aparelho já tinha aberto, mostra o aviso com a hora.
-const APP_BUILD = '20261223-010000';
+const APP_BUILD = '20261223-020000';
 (function(){
   let last = null;
   try{ last = localStorage.getItem('escala-app-build'); }catch(e){}
